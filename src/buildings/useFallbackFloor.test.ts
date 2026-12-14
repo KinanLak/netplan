@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { useEffect } from "react";
-import { renderHook } from "@testing-library/react";
+import { cleanup, renderHook } from "@testing-library/react";
 import { useMapStore } from "@/store/useMapStore";
 import type { BuildingId, FloorId } from "@/types/map";
 import { seedMapStore } from "../../test/storeHarness";
@@ -12,6 +12,9 @@ const first = "floor:etage-1" as FloorId;
 const floors = [{ id: ground }, { id: first }];
 
 afterEach(() => {
+  // Unmounted first: a fallback left mounted would put its floor back when
+  // a later test file seeds another one.
+  cleanup();
   seedMapStore({ currentBuildingId: null, currentFloorId: null });
 });
 
