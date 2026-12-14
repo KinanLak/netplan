@@ -9,7 +9,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { useEffect, useMemo, useRef } from "react";
 import type { ComponentProps } from "react";
-import { useQuery } from "convex/react";
+import { useConvex, useQuery } from "convex/react";
 import FlowCanvas from "@/canvas/FlowCanvas";
 import { MapSkeleton } from "@/components/loading-skeletons";
 import AppSidebar from "@/panels/Sidebar";
@@ -19,6 +19,7 @@ import { StructureDialog } from "@/buildings/StructureDialog";
 import Toolbar from "@/panels/Toolbar";
 import DeviceDrawer from "@/panels/DeviceDrawer";
 import { MapDocumentStatus } from "@/map-session/MapDocumentStatus";
+import { prewarmFloor } from "@/map-session/prewarmFloor";
 import {
   useMapDocumentActions,
   useMapDocumentReady,
@@ -366,6 +367,13 @@ function useMapUrlSync() {
   const currentFloorId = useCurrentFloorId();
   const selectedDeviceId = useSelectedDeviceId();
   const appliedRef = useRef<string | null>(null);
+  const convex = useConvex();
+
+  // A link or a reload names its floor: its queries start with the list of
+  // floors instead of after it.
+  useEffect(() => {
+    if (requestedFloor) prewarmFloor(convex, requestedFloor);
+  }, [convex, requestedFloor]);
 
   // One effect, so the write-back also runs when the floors arrive after
   // the map was opened from elsewhere (the inventory, a search).
