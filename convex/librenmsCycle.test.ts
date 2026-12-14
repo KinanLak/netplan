@@ -556,9 +556,10 @@ describe("the LibreNMS step", () => {
   });
 
   it("takes each daily snapshot from the first cycle in its window", async () => {
-    const { siteId, signIn } = await siteWithLibreNMS();
-    // 14:03 in Paris: inside the 14:00 slot's window.
+    // 14:03 in Paris: inside the 14:00 slot's window. Set before the site,
+    // since a transaction's clock never goes back.
     setSystemTime(new Date("2026-10-16T12:03:00Z"));
+    const { siteId, signIn } = await siteWithLibreNMS();
     let admin = await signIn();
     // More MACs than one snapshot page writes, behind the socket's port.
     const strangers = Array.from({ length: 600 }, (_, n) => ({
@@ -582,7 +583,7 @@ describe("the LibreNMS step", () => {
       day: "2026-10-16",
       time: "14:00",
       at: Date.parse("2026-10-16T12:00:00Z"),
-      takenAt: Date.parse("2026-10-16T12:03:00Z"),
+      takenAt: expect.toBeJustAfter(Date.parse("2026-10-16T12:03:00Z")),
       entries: 602,
     };
     expect(
@@ -830,11 +831,11 @@ describe("the LibreNMS step", () => {
     const eight = Date.parse("2026-10-16T08:00:00Z");
     expect(await metadataOf(admin, "device:pc")).toMatchObject({
       status: "stale",
-      lastSeenAt: eight,
+      lastSeenAt: expect.toBeJustAfter(eight),
     });
     expect(await metadataOf(admin, "device:sw")).toMatchObject({
       status: "stale",
-      lastSeenAt: eight,
+      lastSeenAt: expect.toBeJustAfter(eight),
     });
     // Deleted and brought back, the switch keeps its last news: its expired
     // read is never revisited.
@@ -850,7 +851,7 @@ describe("the LibreNMS step", () => {
     });
     expect(await metadataOf(admin, "device:sw")).toMatchObject({
       status: "stale",
-      lastSeenAt: eight,
+      lastSeenAt: expect.toBeJustAfter(eight),
     });
     expect((await portFacts(admin))[0]).toEqual({
       status: undefined,
@@ -923,7 +924,7 @@ describe("the LibreNMS step", () => {
     expect(await history()).toEqual([
       expect.objectContaining({
         kind: "located",
-        at: Date.parse("2026-10-16T08:00:00Z"),
+        at: expect.toBeJustAfter(Date.parse("2026-10-16T08:00:00Z")),
         place: expect.objectContaining({ portName: "GigabitEthernet1/0/1" }),
       }),
     ]);

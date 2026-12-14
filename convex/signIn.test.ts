@@ -50,7 +50,8 @@ async function onlySession(t: TestBackend) {
   };
 }
 
-const MINUTE = 60 * 1000;
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
 
 const retryAfter = async (response: Response) =>
   ((await response.json()) as { retryAfter?: number }).retryAfter;
@@ -75,18 +76,20 @@ describe("sign-in attempts", () => {
       401,
     );
 
-    // Each further failure doubles the wait.
-    now += MINUTE;
+    // Each further failure doubles the wait. Each step waits a second more
+    // than announced: the functions' clock ran a little ahead of the frozen
+    // one while they committed.
+    now += MINUTE + SECOND;
     setSystemTime(now);
     expect((await signIn(t, email, "wrong-password")).status).toBe(401);
     expect(await retryAfter(await signIn(t, email, PASSWORD))).toBe(120);
-    now += 2 * MINUTE;
+    now += 2 * MINUTE + SECOND;
     setSystemTime(now);
     expect((await signIn(t, email, "wrong-password")).status).toBe(401);
     expect(await retryAfter(await signIn(t, email, PASSWORD))).toBe(240);
 
     // A success wipes the failures: the next mistake costs nothing.
-    now += 4 * MINUTE;
+    now += 4 * MINUTE + SECOND;
     setSystemTime(now);
     expect((await signIn(t, email, PASSWORD)).status).toBe(200);
     expect((await signIn(t, email, "wrong-password")).status).toBe(401);
@@ -115,7 +118,7 @@ describe("sign-in attempts", () => {
     for (let attempt = 0; attempt < 5; attempt += 1) {
       await signIn(t, email, "wrong-password");
     }
-    setSystemTime(start + HOUR);
+    setSystemTime(start + HOUR + SECOND);
     for (let attempt = 0; attempt < 4; attempt += 1) {
       expect((await signIn(t, email, "wrong-password")).status).toBe(401);
     }

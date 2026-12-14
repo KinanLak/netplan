@@ -64,7 +64,7 @@
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
     "concurrently": "^10.1.0",
-    "convex-test": "^0.0.62",
+    "convex-test": "^0.0.76",
     "eslint-plugin-react-hooks": "^7.1.1",
     "happy-dom": "^21.0.4",
     "mitata": "^1.0.34",
