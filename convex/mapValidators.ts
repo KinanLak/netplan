@@ -99,11 +99,11 @@ export const deviceIdentityFields = {
   notes: v.optional(v.string()),
 };
 
-export const devicePlacement = v.object({
-  floorId: v.string(),
-  position,
-  size,
-});
+/**
+ * The floor a device stands on. Where on it lives in `devicePositions`, so a
+ * move rewrites no device (ADR 0046).
+ */
+export const devicePlacement = v.object({ floorId: v.string() });
 
 export const operationMeta = v.object({
   opId: v.string(),

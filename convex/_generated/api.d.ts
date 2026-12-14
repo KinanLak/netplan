@@ -11,6 +11,7 @@
 import type * as _test_cabling from "../_test/cabling.js";
 import type * as _test_fetch from "../_test/fetch.js";
 import type * as _test_modules from "../_test/modules.js";
+import type * as _test_placement from "../_test/placement.js";
 import type * as auth from "../auth.js";
 import type * as authAttempts from "../authAttempts.js";
 import type * as authSettings from "../authSettings.js";
@@ -34,6 +35,7 @@ import type * as keycloakRoles from "../keycloakRoles.js";
 import type * as lib_authRoles from "../lib/authRoles.js";
 import type * as lib_cycles from "../lib/cycles.js";
 import type * as lib_deviceMacs from "../lib/deviceMacs.js";
+import type * as lib_devicePositions from "../lib/devicePositions.js";
 import type * as lib_functions from "../lib/functions.js";
 import type * as lib_httpRetry from "../lib/httpRetry.js";
 import type * as lib_ignoredMacs from "../lib/ignoredMacs.js";
@@ -82,6 +84,7 @@ declare const fullApi: ApiFromModules<{
   "_test/cabling": typeof _test_cabling;
   "_test/fetch": typeof _test_fetch;
   "_test/modules": typeof _test_modules;
+  "_test/placement": typeof _test_placement;
   auth: typeof auth;
   authAttempts: typeof authAttempts;
   authSettings: typeof authSettings;
@@ -105,6 +108,7 @@ declare const fullApi: ApiFromModules<{
   "lib/authRoles": typeof lib_authRoles;
   "lib/cycles": typeof lib_cycles;
   "lib/deviceMacs": typeof lib_deviceMacs;
+  "lib/devicePositions": typeof lib_devicePositions;
   "lib/functions": typeof lib_functions;
   "lib/httpRetry": typeof lib_httpRetry;
   "lib/ignoredMacs": typeof lib_ignoredMacs;

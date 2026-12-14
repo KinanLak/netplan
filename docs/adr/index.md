@@ -53,3 +53,4 @@ record's Source section points to its questions in the
 - **[0041 — The interface shows what the user can do and does not explain itself](0041-interface-shows-actions.md)** (supersedes the « Empty states » paragraph of 0026)
 - **[0042 — Where Portless is installed, the local instance opens by Portless names only, one label per worktree and service](0042-local-instance-opens-by-portless-name.md)**
 - **[0045 — A page's heartbeat renews a lease the presence list does not read, and the server drops a page whose lease ran out](0045-presence-renews-a-lease.md)**
+- **[0046 — Where a placed device stands lives in a row of its own, so a move rewrites no device](0046-device-positions-apart.md)**

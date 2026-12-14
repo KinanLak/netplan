@@ -8,6 +8,7 @@ import {
   deviceStatus,
   portKind,
   position,
+  size,
   sourceRef,
   wallColor,
 } from "./mapValidators";
@@ -145,6 +146,20 @@ export default defineSchema({
       "source.integration",
       "source.externalId",
     ]),
+
+  // Where a placed device stands on its floor, one row per device with a
+  // placement (ADR 0046). Apart from the device, so that a drag rewrites
+  // this row only and wakes nothing that reads the inventory, ports or cables.
+  devicePositions: defineTable({
+    deviceId: v.string(),
+    floorId: v.string(),
+    position,
+    size,
+    updatedAt: v.number(),
+    updatedBy: v.string(),
+  })
+    .index("by_device", ["deviceId"])
+    .index("by_floor", ["floorId"]),
 
   // Imported devices that wait for a person (ADR 0022): a suggestion when
   // only a hostname matches, a conflict when the match is ambiguous.

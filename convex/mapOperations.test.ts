@@ -5,6 +5,7 @@ import type { DeviceSource, FloorId, WallId } from "../src/types/map";
 import { signedInTest, createTestSite } from "./_test/auth.setup";
 import type { TestClient } from "./_test/auth.setup";
 import { ARCHIVED_SITE } from "./sites";
+import { placementOf, setPlacement } from "./_test/placement";
 
 let counter = 0;
 
@@ -1316,11 +1317,10 @@ describe("mapOperations.apply on the site inventory", () => {
         .unique(),
       await ctx.db.query("deviceMacs").collect(),
     ]);
-    expect(row).toMatchObject({
-      siteId,
-      macs: [MAC],
-      placement: { floorId, position: { x: 0, y: 0 } },
-    });
+    expect(row).toMatchObject({ siteId, macs: [MAC], placement: { floorId } });
+    expect(
+      await t.run(async (ctx) => await placementOf(ctx, "device:site")),
+    ).toMatchObject({ floorId, position: { x: 0, y: 0 } });
     expect(macs).toMatchObject([{ siteId, mac: MAC, deviceId: "device:site" }]);
   });
 
@@ -1434,15 +1434,16 @@ describe("mapOperations.apply on the site inventory", () => {
         type: "switch",
         name: "sw-1",
         macs: [],
-        placement: {
-          floorId,
-          position: { x: 0, y: 0 },
-          size: { width: 80, height: 80 },
-        },
+        placement: { floorId: floorId },
         source: { integration: "netbox", externalId: "7", syncedAt: 1 },
         metadata: {},
         updatedAt: 1,
         updatedBy: "sync",
+      });
+      await setPlacement(ctx, "device:sourced", {
+        floorId: floorId,
+        position: { x: 0, y: 0 },
+        size: { width: 80, height: 80 },
       });
     });
 
@@ -1477,15 +1478,16 @@ describe("mapOperations.apply on the site inventory", () => {
         type: "pc",
         name: "pc-7",
         macs: [],
-        placement: {
-          floorId,
-          position: { x: 0, y: 0 },
-          size: { width: 80, height: 80 },
-        },
+        placement: { floorId: floorId },
         source,
         metadata: {},
         updatedAt: 1,
         updatedBy: "netbox",
+      });
+      await setPlacement(ctx, "device:absent", {
+        floorId: floorId,
+        position: { x: 0, y: 0 },
+        size: { width: 80, height: 80 },
       });
     });
     const removed = await t.mutation(api.mapOperations.apply, {
@@ -1568,6 +1570,63 @@ describe("mapOperations.apply on the site inventory", () => {
         .withIndex("by_object_id", (q) => q.eq("objectId", objectId))
         .unique(),
     );
+
+  it("moves a device without rewriting it, so nothing that reads devices wakes up", async () => {
+    const t = await signedInTest();
+    const floorId = await freshFloor(t);
+    await create(t, 1, device("device:still", floorId, 0));
+    const before = await deviceRow(t, "device:still");
+
+    const moved = await t.mutation(api.mapOperations.apply, {
+      operation: {
+        kind: "devices.move",
+        meta: meta(2),
+        from: [{ deviceId: "device:still", position: { x: 0, y: 0 } }],
+        offset: { x: 100, y: 0 },
+      },
+    });
+    const resized = await t.mutation(api.mapOperations.apply, {
+      operation: {
+        kind: "device.patch",
+        meta: meta(3),
+        deviceId: "device:still",
+        patch: { size: { width: 120, height: 80 } },
+      },
+    });
+
+    expect([moved.status, resized.status]).toEqual(["applied", "applied"]);
+    expect(await deviceRow(t, "device:still")).toEqual(before);
+    expect(
+      await t.run(async (ctx) => await placementOf(ctx, "device:still")),
+    ).toEqual({
+      floorId,
+      position: { x: 100, y: 0 },
+      size: { width: 120, height: 80 },
+    });
+  });
+
+  it("keeps a position only while the device is on a floor", async () => {
+    const t = await signedInTest();
+    const floorId = await freshFloor(t);
+    const positions = () =>
+      t.run(async (ctx) =>
+        (await ctx.db.query("devicePositions").collect()).map(
+          ({ deviceId }) => deviceId,
+        ),
+      );
+    await create(t, 1, device("device:a", floorId, 0));
+    await create(t, 2, device("device:b", floorId, 200));
+    expect((await positions()).toSorted()).toEqual(["device:a", "device:b"]);
+
+    await unplace(t, 3, "device:a");
+    await t.mutation(api.mapOperations.apply, {
+      operation: { kind: "device.delete", meta: meta(4), deviceId: "device:b" },
+    });
+    expect(await positions()).toEqual([]);
+
+    await place(t, 5, device("device:a", floorId, 300));
+    expect(await positions()).toEqual(["device:a"]);
+  });
 
   it("takes a device off its floor, and keeps it in the inventory with its cables", async () => {
     const t = await signedInTest();
@@ -1685,8 +1744,11 @@ describe("mapOperations.apply on the site inventory", () => {
     expect(row).toMatchObject({
       name: "device:identity",
       macs: [MAC],
-      placement: { floorId, position: { x: 100, y: 40 } },
+      placement: { floorId },
     });
+    expect(
+      await t.run(async (ctx) => await placementOf(ctx, "device:identity")),
+    ).toMatchObject({ floorId, position: { x: 100, y: 40 } });
   });
 
   it("accepts placing a device again where it stands, and refuses elsewhere", async () => {
@@ -1748,15 +1810,16 @@ describe("mapOperations.apply on the site inventory", () => {
         type: "switch",
         name: "sw-2",
         macs: [],
-        placement: {
-          floorId,
-          position: { x: 0, y: 0 },
-          size: { width: 80, height: 80 },
-        },
+        placement: { floorId: floorId },
         source: { integration: "netbox", externalId: "8", syncedAt: 1 },
         metadata: {},
         updatedAt: 1,
         updatedBy: "sync",
+      });
+      await setPlacement(ctx, "device:sourced-off", {
+        floorId: floorId,
+        position: { x: 0, y: 0 },
+        size: { width: 80, height: 80 },
       });
     });
 
@@ -1784,7 +1847,7 @@ describe("mapOperations.apply on the site inventory", () => {
         type: "pc",
         name: "pc-9",
         macs: [],
-        placement,
+        placement: { floorId },
         source: {
           integration: "netbox",
           externalId: "9",
@@ -1797,6 +1860,7 @@ describe("mapOperations.apply on the site inventory", () => {
         updatedAt: 1,
         updatedBy: "netbox",
       });
+      await setPlacement(ctx, "device:absent-off", placement);
     });
     const before = Date.now();
 

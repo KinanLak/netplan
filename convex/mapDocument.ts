@@ -7,6 +7,7 @@ import {
   toCable,
   toPort,
 } from "./lib/ports";
+import { placedDevicesOn } from "./lib/devicePositions";
 import { PRESENT_TYPES, freshSwitchesOf } from "./lib/statuses";
 import {
   cable,
@@ -25,7 +26,7 @@ import type { QueryCtx } from "./_generated/server";
  */
 export const toPublicDevice = (
   row: Doc<"devices">,
-  placement: NonNullable<Doc<"devices">["placement"]>,
+  placement: Pick<Doc<"devicePositions">, "floorId" | "position" | "size">,
 ) => ({
   id: row.objectId,
   floorId: placement.floorId,
@@ -44,15 +45,10 @@ export const toPublicDevice = (
 });
 
 /** The devices placed on a floor, as the map reads them. */
-export const placedDevicesOf = async (ctx: QueryCtx, floorId: string) => {
-  const rows = await ctx.db
-    .query("devices")
-    .withIndex("by_floor", (q) => q.eq("placement.floorId", floorId))
-    .collect();
-  return rows.flatMap((row) =>
-    row.placement ? [toPublicDevice(row, row.placement)] : [],
+export const placedDevicesOf = async (ctx: QueryCtx, floorId: string) =>
+  (await placedDevicesOn(ctx, floorId)).map(({ device, position }) =>
+    toPublicDevice(device, position),
   );
-};
 
 const toWall = (row: Doc<"walls">) => ({
   id: row.objectId,

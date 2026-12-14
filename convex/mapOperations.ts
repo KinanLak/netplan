@@ -20,6 +20,8 @@ import {
   labelIsAsExpected,
 } from "../src/map-engine/labels";
 import { deleteDeviceMacs } from "./lib/deviceMacs";
+import { placedDevicesOn, positionOf } from "./lib/devicePositions";
+import type { PlacedDevice } from "./lib/devicePositions";
 import { observedMetadata, observedPort } from "./lib/statuses";
 import { recordArrival } from "./history";
 import { syncOverlayFileReleases } from "./lib/overlayFiles";
@@ -69,7 +71,11 @@ type DeviceInput = DeviceCreateOperation["device"];
 type WallInput = WallAddOperation["walls"][number];
 
 type DeviceRow = Omit<Doc<"devices">, "_id" | "_creationTime">;
-type DevicePlacement = NonNullable<DeviceRow["placement"]>;
+/** Its floor, on the device, and where on it, in `devicePositions`. */
+type DevicePlacement = Pick<
+  Doc<"devicePositions">,
+  "floorId" | "position" | "size"
+>;
 /** A placed device, flattened as the map sees it. */
 type DeviceInsert = Omit<DeviceRow, "placement"> & DevicePlacement;
 type WallInsert = Omit<Doc<"walls">, "_id" | "_creationTime">;
@@ -78,7 +84,12 @@ type CableInsert = Omit<Doc<"cables">, "_id" | "_creationTime">;
 type OverlayValue = Omit<Doc<"floorOverlays">, "_id" | "_creationTime">;
 type LabelInsert = Omit<Doc<"mapLabels">, "_id" | "_creationTime">;
 
-type DevicePatch = Pick<DeviceRow, "placement" | "updatedAt" | "updatedBy">;
+type DevicePatch = {
+  /** `undefined` takes the device off its floor. */
+  placement?: DevicePlacement;
+  updatedAt: number;
+  updatedBy: string;
+};
 type PlannedDevice = DeviceInsert & { rowId?: Id<"devices"> };
 type UnplacedDevice = Omit<DeviceRow, "placement"> & { rowId: Id<"devices"> };
 type PlannedWall = WallInsert & { rowId?: Id<"walls"> };
@@ -282,19 +293,25 @@ const devicePayload = (device: DeviceInput) => deviceFields(device.id, device);
 const plannedDevicePayload = (device: PlannedDevice) =>
   deviceFields(device.objectId, device);
 
-const plannedDeviceFromRow = (
-  { _id, _creationTime, placement: _placement, ...row }: Doc<"devices">,
-  placement: DevicePlacement,
-): PlannedDevice => ({ ...row, ...placement, rowId: _id });
-
-const deviceRowFromPlanned = ({
+const plannedDeviceFromRow = ({
+  device: { _id, _creationTime, placement: _placement, ...row },
+  position: { floorId, position, size },
+}: PlacedDevice): PlannedDevice => ({
+  ...row,
   floorId,
   position,
   size,
+  rowId: _id,
+});
+
+const deviceRowFromPlanned = ({
+  floorId,
+  position: _position,
+  size: _size,
   ...device
 }: DeviceInsert): DeviceRow => ({
   ...device,
-  placement: { floorId, position, size },
+  placement: { floorId },
 });
 
 const wallPayload = (wall: WallInput) => ({
@@ -636,14 +653,7 @@ const buildPlanningState = async (
     cabling,
     labelsByFloor,
   ] = await Promise.all([
-    Promise.all(
-      floorIdList.map((floorId) =>
-        ctx.db
-          .query("devices")
-          .withIndex("by_floor", (q) => q.eq("placement.floorId", floorId))
-          .collect(),
-      ),
-    ),
+    Promise.all(floorIdList.map((floorId) => placedDevicesOn(ctx, floorId))),
     Promise.all(
       floorIdList.map((floorId) =>
         ctx.db
@@ -685,15 +695,9 @@ const buildPlanningState = async (
   return {
     floorSites,
     devices: new Map(
-      devices.flatMap((device) =>
-        device.placement
-          ? [
-              [
-                device.objectId,
-                plannedDeviceFromRow(device, device.placement),
-              ] as const,
-            ]
-          : [],
+      devices.map(
+        (placed) =>
+          [placed.device.objectId, plannedDeviceFromRow(placed)] as const,
       ),
     ),
     unplacedDevices,
@@ -1667,6 +1671,50 @@ const bumpDocumentRevisions = async (
   return revisions;
 };
 
+/**
+ * A move within its floor rewrites only the device's position, so nothing
+ * that reads devices wakes up (ADR 0046); the device itself changes only
+ * when it reaches, leaves or changes floor.
+ */
+const patchDevice = async (
+  ctx: MutationCtx,
+  rowId: Id<"devices">,
+  { placement, updatedAt, updatedBy }: DevicePatch,
+) => {
+  const row = await ctx.db.get(rowId);
+  if (!row) return;
+  const position = await positionOf(ctx, row.objectId);
+  if (placement) {
+    const value = { ...placement, updatedAt, updatedBy };
+    if (position) await ctx.db.patch(position._id, value);
+    else {
+      await ctx.db.insert("devicePositions", {
+        deviceId: row.objectId,
+        ...value,
+      });
+    }
+  } else if (position) {
+    await ctx.db.delete(position._id);
+  }
+  if (row.placement?.floorId === placement?.floorId) return;
+
+  // An absent device leaving or reaching a plan moves its purge clock
+  // (ADR 0039), whoever moved it: a person, an undo or the cycle.
+  const placed = placement !== undefined;
+  const moved =
+    row.source?.missingSince !== undefined &&
+    (row.placement !== undefined) !== placed;
+  await ctx.db.patch(rowId, {
+    placement: placement && { floorId: placement.floorId },
+    updatedAt,
+    updatedBy,
+    ...(moved && {
+      // The server's clock: an operation's time is the client's.
+      source: withPlacementClock(row.source, placed, Date.now()),
+    }),
+  });
+};
+
 const executePlan = async (ctx: MutationCtx, plan: WritePlan) => {
   for (const write of plan) {
     switch (write.kind) {
@@ -1675,6 +1723,14 @@ const executePlan = async (ctx: MutationCtx, plan: WritePlan) => {
         await ctx.db.insert("devices", {
           ...row,
           metadata: await observedMetadata(ctx, row, row.metadata),
+        });
+        await ctx.db.insert("devicePositions", {
+          deviceId: write.value.objectId,
+          floorId: write.value.floorId,
+          position: write.value.position,
+          size: write.value.size,
+          updatedAt: write.value.updatedAt,
+          updatedBy: write.value.updatedBy,
         });
         for (const mac of write.value.macs) {
           await ctx.db.insert("deviceMacs", {
@@ -1686,28 +1742,16 @@ const executePlan = async (ctx: MutationCtx, plan: WritePlan) => {
         await recordArrival(ctx, write.value.objectId, Date.now());
         break;
       }
-      case "patchDevice": {
-        // An absent device leaving or reaching a plan moves its purge clock
-        // (ADR 0039), whoever moved it: a person, an undo or the cycle.
-        const row = await ctx.db.get(write.rowId);
-        const placed = write.value.placement !== undefined;
-        const moved =
-          row?.source?.missingSince !== undefined &&
-          "placement" in write.value &&
-          (row.placement !== undefined) !== placed;
-        await ctx.db.patch(write.rowId, {
-          ...write.value,
-          ...(moved && {
-            // The server's clock: an operation's time is the client's.
-            source: withPlacementClock(row.source, placed, Date.now()),
-          }),
-        });
+      case "patchDevice":
+        await patchDevice(ctx, write.rowId, write.value);
         break;
-      }
-      case "deleteDevice":
+      case "deleteDevice": {
         await ctx.db.delete(write.rowId);
         await deleteDeviceMacs(ctx, write.objectId);
+        const position = await positionOf(ctx, write.objectId);
+        if (position) await ctx.db.delete(position._id);
         break;
+      }
       case "insertWall":
         await ctx.db.insert("walls", write.value);
         break;

@@ -17,6 +17,7 @@ import { stubFetch } from "./_test/fetch";
 import { recordArrival } from "./history";
 import { MISSING_NOTE } from "./librenmsCycle";
 import type { TestClient } from "./_test/auth.setup";
+import { placementOf as placementRow, setPlacement } from "./_test/placement";
 
 const TOKEN = "a-token-for-tests"; // gitleaks:allow
 const LIBRENMS = "https://librenms.test";
@@ -391,19 +392,11 @@ describe("the LibreNMS step", () => {
       name: "RDC",
     });
     await admin.run(async (ctx) => {
-      const socket = await ctx.db
-        .query("devices")
-        .withIndex("by_object_id", (q) => q.eq("objectId", "device:socket"))
-        .unique();
-      if (socket) {
-        await ctx.db.patch(socket._id, {
-          placement: {
-            floorId,
-            position: { x: 400, y: 400 },
-            size: { width: 40, height: 40 },
-          },
-        });
-      }
+      await setPlacement(ctx, "device:socket", {
+        floorId,
+        position: { x: 400, y: 400 },
+        size: { width: 40, height: 40 },
+      });
     });
     const history = async (deviceId: string) =>
       (
@@ -468,7 +461,12 @@ describe("the LibreNMS step", () => {
           .withIndex("by_object_id", (q) => q.eq("objectId", "device:stranger"))
           .unique(),
     );
-    if (!stranger?.placement) throw new Error("device:stranger is not placed");
+    const strangerAt = await admin.run(
+      async (ctx) => await placementRow(ctx, "device:stranger"),
+    );
+    if (!stranger || !strangerAt) {
+      throw new Error("device:stranger is not placed");
+    }
     const meta = (clientSeq: number) => ({
       opId: `op:undo:${clientSeq}`,
       clientId: "client:undo",
@@ -488,11 +486,11 @@ describe("the LibreNMS step", () => {
         meta: meta(2),
         device: {
           id: "device:stranger",
-          floorId: stranger.placement.floorId,
+          floorId: strangerAt.floorId,
           type: stranger.type,
           name: stranger.name,
-          position: stranger.placement.position,
-          size: stranger.placement.size,
+          position: strangerAt.position,
+          size: strangerAt.size,
           macs: stranger.macs,
           metadata: stranger.metadata,
         },
@@ -1293,40 +1291,19 @@ describe("the LibreNMS step", () => {
       buildingId,
       name: "Étage",
     });
-    const setPlacement = async (
+    const place = async (
       deviceId: string,
       position: { x: number; y: number },
       size: { width: number; height: number },
       on = floorId,
     ) =>
       await admin.run(async (ctx) => {
-        const row = await ctx.db
-          .query("devices")
-          .withIndex("by_object_id", (q) => q.eq("objectId", deviceId))
-          .unique();
-        if (row) {
-          await ctx.db.patch(row._id, {
-            placement: { floorId: on, position, size },
-          });
-        }
+        await setPlacement(ctx, deviceId, { floorId: on, position, size });
       });
-    await setPlacement("device:socket", socketAt, socketSize);
-    await setPlacement(
-      "device:socket-2",
-      { x: 2000, y: 400 },
-      socketSize,
-      upstairs,
-    );
+    await place("device:socket", socketAt, socketSize);
+    await place("device:socket-2", { x: 2000, y: 400 }, socketSize, upstairs);
     const placementOf = async (deviceId: string) =>
-      await admin.run(
-        async (ctx) =>
-          (
-            await ctx.db
-              .query("devices")
-              .withIndex("by_object_id", (q) => q.eq("objectId", deviceId))
-              .unique()
-          )?.placement ?? null,
-      );
+      await admin.run(async (ctx) => await placementRow(ctx, deviceId));
     const distance = (
       a: { x: number; y: number },
       b: { x: number; y: number },
@@ -1356,7 +1333,7 @@ describe("the LibreNMS step", () => {
     ).toBeGreaterThan(0);
 
     // A person moves it: the same socket keeps it there.
-    await setPlacement("device:pc", { x: 1000, y: 1000 }, placed.size);
+    await place("device:pc", { x: 1000, y: 1000 }, placed.size);
     await cycle(admin, siteId);
     expect((await placementOf("device:pc"))?.position).toEqual({
       x: 1000,
@@ -1414,33 +1391,17 @@ describe("the LibreNMS step", () => {
       ],
     });
     const placementOf = async (deviceId: string) =>
-      await admin.run(
-        async (ctx) =>
-          (
-            await ctx.db
-              .query("devices")
-              .withIndex("by_object_id", (q) => q.eq("objectId", deviceId))
-              .unique()
-          )?.placement ?? null,
-      );
+      await admin.run(async (ctx) => await placementRow(ctx, deviceId));
     await admin.run(async (ctx) => {
       for (const [deviceId, x] of [
         ["device:socket", 400],
         ["device:socket-2", 2000],
       ] as const) {
-        const row = await ctx.db
-          .query("devices")
-          .withIndex("by_object_id", (q) => q.eq("objectId", deviceId))
-          .unique();
-        if (row) {
-          await ctx.db.patch(row._id, {
-            placement: {
-              floorId,
-              position: { x, y: 400 },
-              size: { width: 40, height: 40 },
-            },
-          });
-        }
+        await setPlacement(ctx, deviceId, {
+          floorId,
+          position: { x, y: 400 },
+          size: { width: 40, height: 40 },
+        });
       }
     });
     const discoverAgain = async () =>
@@ -1535,19 +1496,11 @@ describe("the LibreNMS step", () => {
       name: "RDC",
     });
     await admin.run(async (ctx) => {
-      const socket = await ctx.db
-        .query("devices")
-        .withIndex("by_object_id", (q) => q.eq("objectId", "device:socket"))
-        .unique();
-      if (socket) {
-        await ctx.db.patch(socket._id, {
-          placement: {
-            floorId,
-            position: { x: 400, y: 400 },
-            size: { width: 40, height: 40 },
-          },
-        });
-      }
+      await setPlacement(ctx, "device:socket", {
+        floorId,
+        position: { x: 400, y: 400 },
+        size: { width: 40, height: 40 },
+      });
     });
     const LOOSE = macOf(4);
     librenms.state.fdb = [
@@ -1591,7 +1544,9 @@ describe("the LibreNMS step", () => {
       metadata: { status: "up" },
       placement: { floorId },
     });
-    const position = created?.placement?.position;
+    const position = (
+      await admin.run(async (ctx) => await placementRow(ctx, "device:stranger"))
+    )?.position;
     if (!position) throw new Error("expected the endpoint on the floor");
     expect(Math.hypot(position.x - 400, position.y - 400)).toBeLessThan(150);
     expect(

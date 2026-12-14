@@ -143,7 +143,9 @@ says how to check a real LibreNMS.
 ## Inventory, ports and cables
 
 Built by lot 2 (ADRs 0005, 0007 and 0022). A device belongs to its site;
-its placement (floor, position, size) is optional. Placing, unplacing and
+its placement (floor, position, size) is optional. The floor is on the
+device, the position and size in `devicePositions`, so a move rewrites no
+device (ADR 0046). Placing, unplacing and
 moving are map operations (`device.place`, `device.unplace`, `device.patch`,
 `devices.move`), so they are undoable and an operation touches one floor.
 Identity (name, hostname, serial, MACs, model, IP) is edited through

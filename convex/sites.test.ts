@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { api } from "./_generated/api";
 import { signedInTest } from "./_test/auth.setup";
 import { DEFAULT_INTERVAL_MINUTES } from "../src/sites/settings";
+import { setPlacement } from "./_test/placement";
 
 const arles = { name: "Arles", timezone: "Europe/Paris" };
 
@@ -155,11 +156,7 @@ describe("sites", () => {
         metadata: {},
         updatedAt: 0,
         updatedBy: "test",
-        placement: {
-          floorId: floor?.objectId ?? "",
-          position: { x: 0, y: 0 },
-          size: { width: 20, height: 20 },
-        },
+        placement: { floorId: floor?.objectId ?? "" },
       });
       await ctx.db.insert("integrations", {
         siteId,
@@ -168,6 +165,11 @@ describe("sites", () => {
         enabled: false,
         token: { keyId: "k", iv: "iv", ciphertext: "c" },
         updatedAt: 0,
+      });
+      await setPlacement(ctx, "device:pc", {
+        floorId: floor?.objectId ?? "",
+        position: { x: 0, y: 0 },
+        size: { width: 20, height: 20 },
       });
     });
 
