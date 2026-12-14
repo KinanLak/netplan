@@ -1,5 +1,10 @@
-import { ViewportPortal, useReactFlow, useStore } from "@xyflow/react";
-import type { ReactFlowState } from "@xyflow/react";
+import {
+  ViewportPortal,
+  useEqualSelector,
+  useNodesStore,
+  useReactFlow,
+} from "@xyflow/react";
+import type { NodesStore } from "@xyflow/react";
 import { useEffect, useEffectEvent, useState } from "react";
 import { toast } from "sonner";
 import { cableDropResult, cableStart } from "@/canvas/cableDrawing";
@@ -197,17 +202,19 @@ function DrawingCable({ draft }: { draft: CableDraft }) {
   const [pointer, setPointer] = useState<Position | null>(null);
   const [pick, setPick] = useState<PortPick | null>(null);
 
-  const from = useStore(
-    (state: ReactFlowState) => {
-      const node = state.nodeLookup.get(draft.deviceId);
-      if (!node) return null;
-      const { x, y } = node.internals.positionAbsolute;
-      return {
-        x: x + (node.measured.width ?? 0) / 2,
-        y: y + (node.measured.height ?? 0) / 2,
-      };
-    },
-    (a, b) => a?.x === b?.x && a?.y === b?.y,
+  const from = useNodesStore(
+    useEqualSelector(
+      (state: NodesStore) => {
+        const node = state.nodeLookup.get(draft.deviceId);
+        if (!node) return null;
+        const { x, y } = node.internals.positionAbsolute;
+        return {
+          x: x + (node.measured.width ?? 0) / 2,
+          y: y + (node.measured.height ?? 0) / 2,
+        };
+      },
+      (a, b) => a?.x === b?.x && a?.y === b?.y,
+    ),
   );
 
   const connect = async (deviceId: DeviceId, port: Port) => {

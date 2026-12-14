@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
-import { useStore } from "@xyflow/react";
+import { useOptionsStore } from "@xyflow/react";
 import type { WallSegment } from "@/types/map";
 import { FLOW_CANVAS_PANE_HOVER_COLORS } from "@/lib/constants";
 import { useShortcutIntentEffect } from "@/hooks/use-shortcuts";
@@ -75,7 +75,7 @@ export function WallInteractionLayer({
   const activeDrawTool = useActiveDrawTool();
   const currentFloorId = useCurrentFloorId();
   const selectDevice = useMapStore((s) => s.selectDevice);
-  const canvasDomNode = useStore((store) => store.domNode);
+  const canvasDomNode = useOptionsStore((store) => store.domNode);
   const { document } = useMapDocumentData();
   const selectedWallColor = useSelectedWallColor();
 

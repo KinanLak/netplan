@@ -1,5 +1,5 @@
 import type { MouseEvent } from "react";
-import { ViewportPortal, useReactFlow, useStore } from "@xyflow/react";
+import { ViewportPortal, useReactFlow, useViewportStore } from "@xyflow/react";
 import { useMapStore } from "@/store/useMapStore";
 import type { FloorOverlay, OverlayCalibration } from "@/types/map";
 import { imageToPlan, isInsideImage, planToImage } from "./calibration";
@@ -24,7 +24,7 @@ export function OverlayCalibrationLayer({
 }: OverlayCalibrationLayerProps) {
   const setOverlayCalibration = useMapStore((s) => s.setOverlayCalibration);
   const { screenToFlowPosition } = useReactFlow();
-  const zoom = useStore((s) => s.transform[2]);
+  const zoom = useViewportStore((s) => s.transform[2]);
   const px = (size: number) => size / zoom;
 
   const handleClick = (event: MouseEvent<HTMLElement>) => {

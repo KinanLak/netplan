@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { PointerEvent } from "react";
-import { ViewportPortal, useReactFlow, useStore } from "@xyflow/react";
+import { ViewportPortal, useReactFlow, useViewportStore } from "@xyflow/react";
 import { applyOverlayPatch } from "@/map-engine/overlay";
 import {
   useMapDocumentActions,
@@ -61,7 +61,7 @@ function OverlayGizmoFrame({ overlay }: { overlay: FloorOverlay }) {
   const setOverlayDraft = useMapStore((s) => s.setOverlayDraft);
   const { commands } = useMapDocumentActions();
   const { screenToFlowPosition } = useReactFlow();
-  const zoom = useStore((s) => s.transform[2]);
+  const zoom = useViewportStore((s) => s.transform[2]);
   const gestureRef = useRef<OverlayGesture | null>(null);
 
   // A gesture cut short by closing the panel must not leave its preview.

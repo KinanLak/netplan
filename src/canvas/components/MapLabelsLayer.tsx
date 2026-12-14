@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
-import { ViewportPortal, useReactFlow, useStore } from "@xyflow/react";
+import {
+  ViewportPortal,
+  useOptionsStore,
+  useReactFlow,
+  useViewportStore,
+} from "@xyflow/react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Delete02Icon } from "@hugeicons/core-free-icons";
 import { MAX_LABEL_LENGTH, normalizeLabelText } from "@/map-engine/labels";
@@ -32,7 +37,7 @@ export function MapLabelsLayer() {
   const isReady = useMapDocumentReady();
   const isToolActive = useIsLabelToolActive();
   const setLabelToolActive = useMapStore((s) => s.setLabelToolActive);
-  const canvas = useStore((s) => s.domNode);
+  const canvas = useOptionsStore((s) => s.domNode);
   const reactFlow = useReactFlow();
   const { commands } = useMapDocumentActions();
   const [draft, setDraft] = useState<Position | null>(null);
@@ -129,7 +134,7 @@ function PlacedLabel({
   onMove: (position: Position) => void;
   onEdit: () => void;
 }) {
-  const zoom = useStore((s) => s.transform[2]);
+  const zoom = useViewportStore((s) => s.transform[2]);
   const [offset, setOffset] = useState<Position | null>(null);
   const pressRef = useRef<{ x: number; y: number; moved: boolean } | null>(
     null,

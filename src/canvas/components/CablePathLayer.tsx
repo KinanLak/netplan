@@ -1,5 +1,10 @@
-import { ViewportPortal, useStore } from "@xyflow/react";
-import type { ReactFlowState } from "@xyflow/react";
+import {
+  ViewportPortal,
+  useEqualSelector,
+  useNodesStore,
+  useViewportStore,
+} from "@xyflow/react";
+import type { NodesStore } from "@xyflow/react";
 import { useQuery } from "convex/react";
 import {
   LABEL_GAP,
@@ -80,7 +85,7 @@ export function useShownCablePaths(): {
 
 type Box = { x: number; y: number; width: number; height: number };
 
-const boxesOf = (state: ReactFlowState) =>
+const boxesOf = (state: NodesStore) =>
   [...state.nodeLookup.values()].map((node) => ({
     id: node.id,
     x: node.internals.positionAbsolute.x,
@@ -117,8 +122,8 @@ const LABEL_GAP_PX = 2;
  * on (ADR 0029), shown only where it covers no other device.
  */
 export function CablePathLabels({ ends }: { ends: ReadonlyArray<PathEnd> }) {
-  const zoom = useStore((s) => s.transform[2]);
-  const boxes = useStore(boxesOf, sameBoxes);
+  const zoom = useViewportStore((s) => s.transform[2]);
+  const boxes = useNodesStore(useEqualSelector(boxesOf, sameBoxes));
   if (ends.length === 0) return null;
   const boxById = new Map<string, Box>(boxes.map((box) => [box.id, box]));
 

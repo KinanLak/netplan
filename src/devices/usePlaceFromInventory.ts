@@ -1,4 +1,4 @@
-import { useReactFlow, useStoreApi } from "@xyflow/react";
+import { useReactFlow, useReactFlowStoreApi } from "@xyflow/react";
 import { useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { createDevicePlacement } from "@/devices/devicePlacement";
@@ -33,7 +33,7 @@ export const usePlaceFromInventory = () => {
   );
   const floorId = useCurrentFloorId();
   const { commands } = useMapDocumentActions();
-  const flow = useStoreApi();
+  const flow = useReactFlowStoreApi();
   const reactFlow = useReactFlow();
 
   const place = (deviceId: string, centre: Position): string | null => {
@@ -55,7 +55,7 @@ export const usePlaceFromInventory = () => {
 
   /** Places at the middle of the visible plan. */
   const placeAtCentre = (deviceId: string) =>
-    place(deviceId, viewportCentre(flow.getState()));
+    place(deviceId, viewportCentre(flow.viewportStore.getState()));
 
   /** Places where a pointer on the screen points. */
   const placeAtPointer = (deviceId: string, screen: Position) =>

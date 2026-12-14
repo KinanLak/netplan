@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import {
   getViewportForBounds,
   useOnViewportChange,
-  useStore,
+  useViewportStore,
 } from "@xyflow/react";
 import type { ReactFlowInstance, Viewport } from "@xyflow/react";
 import {
@@ -59,8 +59,8 @@ export function useFloorViewport(reactFlow: ReactFlowInstance) {
   const selectedDeviceId = useSelectedDeviceId();
   const locateRequest = useMapStore((state) => state.locateRequest);
   const clearLocateRequest = useMapStore((state) => state.clearLocateRequest);
-  const width = useStore((state) => state.width);
-  const height = useStore((state) => state.height);
+  const width = useViewportStore((state) => state.width);
+  const height = useViewportStore((state) => state.height);
   // The floor whose view the canvas shows; until it is set, a move belongs
   // to no floor and is not kept.
   const shownFloorRef = useRef<string | null>(null);

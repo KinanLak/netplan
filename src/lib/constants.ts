@@ -25,7 +25,9 @@ export const FLOW_CANVAS_LOCATE_DURATION_MS = 350;
 export const FLOW_CANVAS_LOCATE_MIN_ZOOM = 0.8;
 // The device drawer covers this much of the map's right edge (w-80).
 export const DEVICE_DRAWER_WIDTH_PX = 320;
-export const FLOW_CANVAS_FIT_VIEW_PADDING = 0.2;
+// Per side: React Flow 13 reads a bare number as pixels; this is the margin
+// its former 0.2 gave, 0.2 / (2 × 1.2) of the view.
+export const FLOW_CANVAS_FIT_VIEW_PADDING = "8.33%";
 export const FLOW_CANVAS_MIN_ZOOM = 0.3;
 export const FLOW_CANVAS_MAX_ZOOM = 2;
 export const FLOW_CANVAS_BACKGROUND_DOT_SIZE = 2;
