@@ -159,7 +159,7 @@ describe("buildings", () => {
       name: "Étage 1",
     });
     await t.run(async (ctx) => {
-      await ctx.db.insert("presences", {
+      await ctx.db.insert("pagePresences", {
         clientId: "client:alice",
         userId: "user:a",
         displayName: "A",
@@ -176,7 +176,7 @@ describe("buildings", () => {
     await t.run(async (ctx) => {
       expect(await ctx.db.query("buildings").collect()).toHaveLength(0);
       expect(await ctx.db.query("floors").collect()).toHaveLength(0);
-      expect(await ctx.db.query("presences").collect()).toHaveLength(0);
+      expect(await ctx.db.query("pagePresences").collect()).toHaveLength(0);
     });
   });
 

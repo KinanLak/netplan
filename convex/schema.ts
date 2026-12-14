@@ -420,8 +420,10 @@ export default defineSchema({
   }).index("by_user", ["userId"]),
 
   // One row per open page, keyed by the page's random id (ADR 0021); the
-  // name is the signed-in user's, copied at each heartbeat.
-  presences: defineTable({
+  // name is the signed-in user's. Written only when the page arrives,
+  // changes floor or is brought back (ADR 0045). It replaces `presences`,
+  // whose rows had no lease and would never expire.
+  pagePresences: defineTable({
     clientId: v.string(),
     userId: v.string(),
     displayName: v.string(),
@@ -430,8 +432,13 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("by_client", ["clientId"])
-    .index("by_user", ["userId"])
     .index("by_floor", ["floorId"]),
+
+  // When each page's presence ends unless a heartbeat renews it (ADR 0045).
+  presenceLeases: defineTable({
+    presenceId: v.id("pagePresences"),
+    expiresAt: v.number(),
+  }).index("by_presence", ["presenceId"]),
 
   // Sign-in and password-reset attempts per identifier typed (ADR 0036).
   // Purged an hour after their last attempt. It replaces `signInAttempts`

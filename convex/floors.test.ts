@@ -145,7 +145,7 @@ describe("floors", () => {
         updatedAt: 0,
         updatedBy: "test",
       });
-      await ctx.db.insert("presences", {
+      await ctx.db.insert("pagePresences", {
         clientId: "client:alice",
         userId: "user:a",
         displayName: "A",
@@ -191,7 +191,7 @@ describe("floors", () => {
     const left = await t.query(api.floors.listForBuilding, { buildingId });
     expect(left.map((floor) => floor.id)).toEqual([floorId]);
     await t.run(async (ctx) => {
-      expect(await ctx.db.query("presences").collect()).toHaveLength(0);
+      expect(await ctx.db.query("pagePresences").collect()).toHaveLength(0);
       expect(await ctx.db.query("mapLabels").collect()).toHaveLength(0);
     });
   });

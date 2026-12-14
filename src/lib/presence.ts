@@ -9,12 +9,10 @@ export interface RawPresence {
   floorId: string;
   /** When the page last arrived on its floor or was brought back to view. */
   activeAt: number;
-  /** Its last heartbeat. */
-  updatedAt: number;
 }
 
 /** A live presence, flagged when it is the signed-in user. */
-export interface ActivePresence extends RawPresence {
+export interface ActivePresence extends Omit<RawPresence, "activeAt"> {
   isSelf: boolean;
 }
 
@@ -27,27 +25,25 @@ export interface SelfPresence {
   floorId: FloorId | null;
 }
 
-export const PRESENCE_STALE_AFTER_MS = 5_000;
-
 /**
- * Collapse raw presences to one live entry per user: among the pages whose
- * heartbeat is newer than `now - staleAfterMs`, the one the user was active
- * on last. When this page is on a floor, the user's entry is this page's, so
- * it follows the current floor without waiting for a round-trip.
+ * Collapse presences to one entry per user: the page the user was active on
+ * last. The server drops a page once its heartbeats stop (ADR 0045). When
+ * this page is on a floor, the user's entry is this page's, so it follows
+ * the current floor without waiting for a round-trip.
  */
 export function activePresences(
   presences: ReadonlyArray<RawPresence>,
   self: SelfPresence | null,
-  now: number,
-  staleAfterMs: number = PRESENCE_STALE_AFTER_MS,
 ): Array<ActivePresence> {
-  const cutoff = now - staleAfterMs;
-  const byUser = new Map<string, ActivePresence>();
-
+  const latest = new Map<string, RawPresence>();
   for (const presence of presences) {
-    if (presence.updatedAt < cutoff) continue;
-    const current = byUser.get(presence.userId);
+    const current = latest.get(presence.userId);
     if (current && current.activeAt >= presence.activeAt) continue;
+    latest.set(presence.userId, presence);
+  }
+
+  const byUser = new Map<string, ActivePresence>();
+  for (const { activeAt: _, ...presence } of latest.values()) {
     byUser.set(presence.userId, {
       ...presence,
       isSelf: self?.userId === presence.userId,
@@ -61,8 +57,6 @@ export function activePresences(
       displayName: self.displayName,
       colorHue: self.colorHue,
       floorId: self.floorId,
-      activeAt: now,
-      updatedAt: now,
       isSelf: true,
     });
   }

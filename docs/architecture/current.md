@@ -55,7 +55,9 @@ per identifier typed, with no limit shared between people (ADR 0036).
   ones), which refuse a missing, expired or banned session;
   `convex/authorization.test.ts` lists the level of each function. A
   Lecteur's map is read-only, and presence (`convex/presences.ts`) shows each
-  signed-in user's name, one entry per user however many tabs they have open.
+  signed-in user's name, one entry per user however many tabs they have open;
+  a page's heartbeat renews a lease that no query reads, and the server drops
+  the page when it runs out (ADR 0045).
 - **Local accounts.** Sign-in by email or username and password. An admin
   invites a user from **Administration › Utilisateurs**: the account is
   created without a password and the mail carries a seven-day password-reset

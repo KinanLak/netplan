@@ -9,6 +9,7 @@ import {
   sameStructureName,
   structureNameError,
 } from "../../src/buildings/names";
+import { deletePagePresence } from "../presences";
 import type { StructureKind } from "../../src/buildings/names";
 
 /**
@@ -91,10 +92,10 @@ export async function floorContent(
 export async function deleteEmptyFloor(ctx: MutationCtx, floor: Doc<"floors">) {
   const floorId = floor.objectId;
   const presences = await ctx.db
-    .query("presences")
+    .query("pagePresences")
     .withIndex("by_floor", (q) => q.eq("floorId", floorId))
     .collect();
-  for (const presence of presences) await ctx.db.delete(presence._id);
+  for (const presence of presences) await deletePagePresence(ctx, presence);
 
   const revisions = await ctx.db
     .query("documentRevisions")
