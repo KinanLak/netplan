@@ -102,6 +102,7 @@ beforeAll(() => {
             authorization_endpoint: `${ISSUER}/protocol/openid-connect/auth`,
             token_endpoint: `${ISSUER}/protocol/openid-connect/token`,
             userinfo_endpoint: `${ISSUER}/protocol/openid-connect/userinfo`,
+            end_session_endpoint: `${ISSUER}/protocol/openid-connect/logout`,
           }),
         );
       }
@@ -329,6 +330,19 @@ describe("Keycloak sign-in", () => {
     expect(lost.headers.get("location")).toStartWith(
       `${SITE}/login?error=state_not_found`,
     );
+  });
+
+  it("signs out of NetPlan only, leaving the Keycloak session", async () => {
+    const t = withMail();
+    const { cookie } = await keycloakLogin(t, { ...camille, roles: [] });
+    const signOut = await t.fetch("/api/auth/sign-out", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: SITE, cookie },
+      body: "{}",
+    });
+    expect(signOut.status).toBe(200);
+    expect(JSON.stringify(await signOut.json())).not.toContain(ISSUER);
+    expect(await sessionOf(t, cookie)).toBeNull();
   });
 
   it("is off without a client secret", async () => {

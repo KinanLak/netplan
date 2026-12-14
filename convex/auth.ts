@@ -386,6 +386,10 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
                   // long as Netplan reads the role with it (ADR 0036).
                   scopes: ["openid", "profile", "email", "offline_access"],
                 }),
+                // Signing out ends the NetPlan session only. better-auth 1.7
+                // would otherwise send the browser to Keycloak's logout,
+                // racing the app's own redirect to /login.
+                disableProviderLogout: true,
                 // Keycloak leaves `name` out for a user without first and
                 // last names, and better-auth refuses a login without one.
                 mapProfileToUser: (profile) => ({
