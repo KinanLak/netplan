@@ -447,6 +447,11 @@ export default function FlowCanvas() {
               deleteKeyCode={null}
               nodesDraggable={canEditDevices}
               className={cn(isCursorDragging && "canvas-cursor-grabbing")}
+              // The app's own tokens colour the plan in both themes; React
+              // Flow's dark theme would paint its pane over them.
+              forceColorMode="light"
+              // Cables stay under the devices they meet, selected or not.
+              elevateEdgesOnSelect={false}
               proOptions={PRO_OPTIONS}
               ariaLabelConfig={ARIA_LABEL_CONFIG}
             >

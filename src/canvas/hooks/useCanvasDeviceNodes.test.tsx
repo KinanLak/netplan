@@ -1,6 +1,7 @@
 import { describe, expect, it, mock } from "bun:test";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { useCanvasDeviceNodes } from "./useCanvasDeviceNodes";
+import { NodeChangeset } from "@xyflow/react";
 import type { NodeChange } from "@xyflow/react";
 import type { DeviceNode } from "@/devices/reactFlowDeviceAdapter";
 import type { Device, DeviceId, FloorId, Position } from "@/types/map";
@@ -55,7 +56,7 @@ describe("useCanvasDeviceNodes", () => {
     };
 
     act(() => {
-      result.current.handleNodesChange([dragChange]);
+      result.current.handleNodesChange(new NodeChangeset([dragChange]));
     });
 
     expect(result.current.nodes[0].position).toEqual({ x: 40, y: 0 });
@@ -108,20 +109,22 @@ describe("useCanvasDeviceNodes", () => {
 
     const drag = (dx: number, dragging: boolean) =>
       act(() => {
-        result.current.handleNodesChange([
-          {
-            id: device.id,
-            type: "position",
-            position: { x: dx, y: 0 },
-            dragging,
-          },
-          {
-            id: other.id,
-            type: "position",
-            position: { x: 140 + dx, y: 100 },
-            dragging,
-          },
-        ]);
+        result.current.handleNodesChange(
+          new NodeChangeset<DeviceNode>([
+            {
+              id: device.id,
+              type: "position",
+              position: { x: dx, y: 0 },
+              dragging,
+            },
+            {
+              id: other.id,
+              type: "position",
+              position: { x: 140 + dx, y: 100 },
+              dragging,
+            },
+          ]),
+        );
       });
     const positions = () => result.current.nodes.map((node) => node.position);
 

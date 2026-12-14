@@ -1,5 +1,5 @@
-import { ViewportPortal, useStore } from "@xyflow/react";
-import type { ReactFlowState } from "@xyflow/react";
+import { ViewportPortal, useNodesStore, useViewportStore } from "@xyflow/react";
+import type { NodesStore } from "@xyflow/react";
 import { useMapDocumentData } from "@/map-session/useMapDocument";
 import { useHoveredDeviceId } from "@/store/selectors";
 
@@ -10,8 +10,8 @@ import { useHoveredDeviceId } from "@/store/selectors";
 export function DeviceNameTooltip() {
   const hovered = useHoveredDeviceId();
   const { document } = useMapDocumentData();
-  const zoom = useStore((s) => s.transform[2]);
-  const box = useStore((state: ReactFlowState) => {
+  const zoom = useViewportStore((s) => s.transform[2]);
+  const box = useNodesStore((state: NodesStore) => {
     const node = hovered ? state.nodeLookup.get(hovered) : undefined;
     if (!node || node.dragging) return null;
     const { x, y } = node.internals.positionAbsolute;

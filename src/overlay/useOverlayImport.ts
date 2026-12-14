@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useAction } from "convex/react";
-import { useStoreApi } from "@xyflow/react";
+import { useReactFlowStoreApi } from "@xyflow/react";
 import { useMapDocumentActions } from "@/map-session/useMapDocument";
 import type { FloorId, OverlayFileId } from "@/types/map";
 import { api } from "../../convex/_generated/api";
@@ -32,7 +32,7 @@ const IDLE: OverlayImportState = { status: "idle" };
 export function useOverlayImport() {
   const upload = useAction(api.floorOverlays.upload);
   const { commands, getDocument } = useMapDocumentActions();
-  const flowStore = useStoreApi();
+  const flowStore = useReactFlowStoreApi();
   const fitOverlay = useFitOverlay();
   const [state, setState] = useState<OverlayImportState>(IDLE);
   const openPdfRef = useRef<PdfDocument | null>(null);
@@ -66,7 +66,7 @@ export function useOverlayImport() {
   );
 
   const visiblePlan = (): PlanRect => {
-    const { width, height, transform } = flowStore.getState();
+    const { width, height, transform } = flowStore.viewportStore.getState();
     const [x, y, zoom] = transform;
     return {
       x: -x / zoom,

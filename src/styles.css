@@ -3,7 +3,7 @@
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/plus-jakarta-sans";
 @import "@fontsource-variable/jetbrains-mono";
-@import "@xyflow/react/dist/style.css";
+@import "@xyflow/react/style.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -242,19 +242,25 @@ button:hover {
   }
 }
 
-.wall-cursor-crosshair .react-flow__pane {
+/* React Flow 13 draws the pane's cursor on its ::before overlay, so each
+   tool cursor below sets both. */
+.wall-cursor-crosshair .react-flow__pane,
+.wall-cursor-crosshair .react-flow__pane::before {
   cursor: crosshair !important;
 }
 
-.canvas-cursor-default .react-flow__pane {
+.canvas-cursor-default .react-flow__pane,
+.canvas-cursor-default .react-flow__pane::before {
   cursor: default !important;
 }
 
-.canvas-cursor-default .react-flow__pane.dragging {
+.canvas-cursor-default .react-flow__pane.dragging,
+.canvas-cursor-default .react-flow__pane.dragging::before {
   cursor: grabbing !important;
 }
 
 .canvas-cursor-grabbing .react-flow__pane,
+.canvas-cursor-grabbing .react-flow__pane::before,
 .canvas-cursor-grabbing .react-flow__node,
 .canvas-cursor-grabbing .network-node,
 .canvas-cursor-grabbing .network-node * {
@@ -291,19 +297,23 @@ button:hover {
   cursor: grabbing !important;
 }
 
-.wall-cursor-e .react-flow__pane {
+.wall-cursor-e .react-flow__pane,
+.wall-cursor-e .react-flow__pane::before {
   cursor: e-resize !important;
 }
 
-.wall-cursor-w .react-flow__pane {
+.wall-cursor-w .react-flow__pane,
+.wall-cursor-w .react-flow__pane::before {
   cursor: w-resize !important;
 }
 
-.wall-cursor-n .react-flow__pane {
+.wall-cursor-n .react-flow__pane,
+.wall-cursor-n .react-flow__pane::before {
   cursor: n-resize !important;
 }
 
-.wall-cursor-s .react-flow__pane {
+.wall-cursor-s .react-flow__pane,
+.wall-cursor-s .react-flow__pane::before {
   cursor: s-resize !important;
 }
 
@@ -390,7 +400,8 @@ button:hover {
 }
 
 /* The « Texte » tool puts a label where the plan is clicked (C4). */
-.label-cursor-text .react-flow__pane {
+.label-cursor-text .react-flow__pane,
+.label-cursor-text .react-flow__pane::before {
   cursor: text !important;
 }
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNodesState } from "@xyflow/react";
+import { NodeChangeset, useNodesState } from "@xyflow/react";
 import type { OnNodesChange } from "@xyflow/react";
 import type {
   Device,
@@ -273,7 +273,7 @@ export function useCanvasDeviceNodes({
       const isGroupMember = (deviceId: DeviceId) =>
         selectedDeviceIdSet.size > 1 && selectedDeviceIdSet.has(deviceId);
 
-      const processedChanges = changes.map((change) => {
+      const processedChanges = changes.toArray().map((change) => {
         if (change.type !== "position" || !change.position) return change;
         const deviceId = change.id as DeviceId;
         const device = devices.find((candidate) => candidate.id === deviceId);
@@ -371,7 +371,7 @@ export function useCanvasDeviceNodes({
       });
 
       if (ended.group) groupDragRef.current = null;
-      onNodesChange(processedChanges);
+      onNodesChange(new NodeChangeset(processedChanges));
 
       if (!canEditDevices || useConnectionStore.getState().isOffline) {
         // The connection dropped during the drag (ADR 0037): nothing is
@@ -382,19 +382,21 @@ export function useCanvasDeviceNodes({
         );
         if (dropped.length > 0) {
           onNodesChange(
-            dropped.flatMap((deviceId) => {
-              const device = deviceById.get(deviceId as DeviceId);
-              return device
-                ? [
-                    {
-                      id: deviceId,
-                      type: "position" as const,
-                      position: device.position,
-                      dragging: false,
-                    },
-                  ]
-                : [];
-            }),
+            new NodeChangeset(
+              dropped.flatMap((deviceId) => {
+                const device = deviceById.get(deviceId as DeviceId);
+                return device
+                  ? [
+                      {
+                        id: deviceId,
+                        type: "position" as const,
+                        position: device.position,
+                        dragging: false,
+                      },
+                    ]
+                  : [];
+              }),
+            ),
           );
         }
         return;
