@@ -9,7 +9,7 @@ import {
 } from "@/devices/placeFromInventory";
 import { useMapDocumentActions } from "@/map-session/useMapDocument";
 import { useCurrentSite } from "@/sites/useCurrentSite";
-import { useCurrentFloorId } from "@/store/selectors";
+import { useCurrentFloorId, useIsPlacePanelOpen } from "@/store/selectors";
 import type { Position } from "@/types/map";
 import { api } from "../../convex/_generated/api";
 
@@ -24,12 +24,15 @@ export const INVENTORY_DEVICE_MIME = "application/x-netplan-device";
  * The site's inventory, and a way to put one of its devices on the current
  * floor around a point (C2): by a click at the middle of the view, or by a
  * drop where it lands. Returns why it could not, or `null` once placed.
+ * The inventory holds every device of the site: it is asked for only while
+ * the « Placer » panel, where every placing starts, is open.
  */
 export const usePlaceFromInventory = () => {
   const { site } = useCurrentSite();
+  const isPlacePanelOpen = useIsPlacePanelOpen();
   const devices = useQuery(
     api.devices.listForSite,
-    site ? { siteId: site.id } : "skip",
+    site && isPlacePanelOpen ? { siteId: site.id } : "skip",
   );
   const floorId = useCurrentFloorId();
   const { commands } = useMapDocumentActions();

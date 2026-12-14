@@ -40,8 +40,8 @@ export function MapFind({
 }: {
   hasRightDrawerOpen: boolean;
 }) {
-  const { devices, locate } = useSiteDeviceLocator();
   const { open, query, index, set } = useMapFindState();
+  const { devices, locate } = useSiteDeviceLocator(open);
   const inputRef = useRef<HTMLInputElement>(null);
   // Back after a building loaded, the bar keeps the focus it had.
   useEffect(() => {

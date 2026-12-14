@@ -962,7 +962,8 @@ export function MapDocumentProvider({
   const isOffline = useConnectionStore((s) => s.isOffline);
   // One subscription per collection: an edit only pushes the collection it
   // touched (and the revision), so moving a device never re-sends the walls.
-  // Convex updates all of them at the same logical timestamp.
+  // Convex updates all of them at the same logical timestamp. A query added
+  // here belongs in `prewarmFloor` too.
   const queryArgs = floorId ? { floorId } : ("skip" as const);
   const queriedDevices = useQuery(api.mapDocument.getFloorDevices, queryArgs);
   const queriedWalls = useQuery(api.mapDocument.getFloorWalls, queryArgs);
