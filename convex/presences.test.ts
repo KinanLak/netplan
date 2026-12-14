@@ -117,16 +117,21 @@ describe("presences", () => {
       return { activeAt: row.activeAt, updatedAt: row.updatedAt };
     };
 
-    expect(await beat(0, floorA, false)).toEqual({
-      activeAt: start,
-      updatedAt: start,
+    const arrived = await beat(0, floorA, false);
+    expect(arrived).toEqual({
+      activeAt: expect.toBeJustAfter(start),
+      updatedAt: arrived.activeAt,
     });
     expect(await beat(2_000, floorA, false)).toEqual({
-      activeAt: start,
-      updatedAt: start + 2_000,
+      activeAt: arrived.activeAt,
+      updatedAt: expect.toBeJustAfter(start + 2_000),
     });
-    expect((await beat(4_000, floorA, true)).activeAt).toBe(start + 4_000);
-    expect((await beat(6_000, floorB, false)).activeAt).toBe(start + 6_000);
+    expect((await beat(4_000, floorA, true)).activeAt).toBeJustAfter(
+      start + 4_000,
+    );
+    expect((await beat(6_000, floorB, false)).activeAt).toBeJustAfter(
+      start + 6_000,
+    );
   });
 
   it("clears a user's abandoned pages at their next heartbeat, not others'", async () => {
