@@ -199,23 +199,23 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
       },
     },
     // Linking from a signed-in session does not check the setting above, and
-    // generic OAuth also registers Keycloak with the social linking route.
+    // generic OAuth registers Keycloak with the social linking route.
     // Without a per-address limit, asking whether a username is free would
     // list the accounts one by one; the sign-in page never asks (ADR 0036).
     // The routes that hand out Keycloak's tokens or profile also refresh
     // the tokens, without reading the role again; the hourly re-read would
     // then drop its answer as overtaken (ADR 0036). Netplan needs none.
     disabledPaths: [
-      "/oauth2/link",
       "/link-social",
       "/is-username-available",
       "/get-access-token",
       "/refresh-token",
       "/account-info",
     ],
-    // OAuth failures that happen before the sign-in state is read (Keycloak
-    // answering access_denied, a lost state) go here, not to an English
-    // library page; the login page explains the code.
+    // OAuth failures that happen before the sign-in state is read (a lost
+    // or expired state) go here, not to an English library page; the login
+    // page explains the code. Later ones, such as Keycloak answering
+    // access_denied, go to the login page's own errorCallbackURL.
     onAPIError: {
       errorURL: process.env.SITE_URL
         ? `${process.env.SITE_URL.replace(/\/+$/, "")}/login`
@@ -225,7 +225,7 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
       user: {
         create: {
           before: (user, context) => {
-            if (context?.path.startsWith("/oauth2/callback/")) {
+            if (context?.path.startsWith("/callback/")) {
               signingUpEmail = user.email.toLowerCase();
             }
             return Promise.resolve();
@@ -305,7 +305,7 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
         },
         create: {
           before: async (session, context) => {
-            const viaKeycloak = context?.path.startsWith("/oauth2/callback/");
+            const viaKeycloak = context?.path.startsWith("/callback/");
             // A password sign-in already checking its hash at the handover
             // would otherwise open a session after they were all closed. A
             // Keycloak sign-in is the one the account waits for: the account

@@ -31,7 +31,7 @@
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
       "redirectUris": [
-        "http://netplan.localhost:8480/api/auth/oauth2/callback/keycloak",
+        "http://netplan.localhost:8480/api/auth/callback/keycloak",
         "http://127.0.0.1:*",
         "http://localhost:*"
       ],

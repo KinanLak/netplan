@@ -79,9 +79,14 @@ export function loginErrorMessage(error: AuthFailure): string {
  * better-auth code, or the provider's own such as `access_denied`.
  */
 export function keycloakErrorMessage(code: string): string {
-  // better-auth says `unable_to_link_account` when the account hook refuses
-  // the link (ADR 0036), `account_not_linked` when linking is off.
-  if (code === "unable_to_link_account" || code === "account_not_linked") {
+  // The account hook refuses the link with `ACCOUNT_NOT_LINKED` (ADR 0036);
+  // better-auth says `account_not_linked` when linking is off and
+  // `unable_to_link_account` for its other link failures.
+  if (
+    code === "ACCOUNT_NOT_LINKED" ||
+    code === "account_not_linked" ||
+    code === "unable_to_link_account"
+  ) {
     // The password form is right there: it is the way in.
     return "Cette adresse e-mail a déjà un compte NetPlan.";
   }
