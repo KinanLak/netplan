@@ -149,6 +149,73 @@ const areNodesEqual = (a: DeviceNode, b: DeviceNode) => {
   );
 };
 
+/**
+ * Whether two values hold the same data down to `depth` levels of objects
+ * and arrays, and the same references below.
+ */
+const isSameData = (a: unknown, b: unknown, depth: number): boolean => {
+  if (Object.is(a, b)) return true;
+  if (depth === 0 || typeof a !== "object" || typeof b !== "object") {
+    return false;
+  }
+  if (a === null || b === null || Array.isArray(a) !== Array.isArray(b)) {
+    return false;
+  }
+  const aRecord = a as Record<string, unknown>;
+  const bRecord = b as Record<string, unknown>;
+  const keys = Object.keys(aRecord);
+  return (
+    keys.length === Object.keys(bRecord).length &&
+    keys.every(
+      (key) =>
+        Object.hasOwn(bRecord, key) &&
+        isSameData(aRecord[key], bRecord[key], depth - 1),
+    )
+  );
+};
+
+// Down to a port's fields: `data` holds the device, its ports, and their
+// fields.
+const NODE_DATA_DEPTH = 3;
+
+/**
+ * The nodes for the document, keeping each unchanged node's `data` object:
+ * a node re-renders when its `data` changes identity, so a selection or one
+ * device's edit re-renders those nodes alone, not the whole floor.
+ */
+export const syncDeviceNodes = (
+  currentNodes: Array<DeviceNode>,
+  nextNodes: Array<DeviceNode>,
+  draggingDeviceIds: ReadonlySet<DeviceId>,
+): Array<DeviceNode> => {
+  const currentNodesById = new Map(currentNodes.map((node) => [node.id, node]));
+
+  const syncedNodes = nextNodes.map((node) => {
+    const currentNode = currentNodesById.get(node.id);
+    if (!currentNode) return node;
+
+    const position = draggingDeviceIds.has(node.id as DeviceId)
+      ? currentNode.position
+      : node.position;
+    const data = { ...node.data, position };
+
+    return {
+      ...currentNode,
+      ...node,
+      data: isSameData(currentNode.data, data, NODE_DATA_DEPTH)
+        ? currentNode.data
+        : data,
+      dragging: currentNode.dragging,
+      measured: currentNode.measured,
+      position,
+    };
+  });
+
+  return areNodeListsEqual(currentNodes, syncedNodes)
+    ? currentNodes
+    : syncedNodes;
+};
+
 const areNodeListsEqual = (a: Array<DeviceNode>, b: Array<DeviceNode>) => {
   if (a.length !== b.length) return false;
   return a.every((node, index) => areNodesEqual(node, b[index]));
@@ -220,34 +287,9 @@ export function useCanvasDeviceNodes({
       portsByDevice(ports),
     );
 
-    setNodes((currentNodes) => {
-      const draggingDeviceIds = draggingDeviceIdsRef.current;
-      const currentNodesById = new Map(
-        currentNodes.map((node) => [node.id, node]),
-      );
-
-      const syncedNodes = nextNodes.map((node) => {
-        const currentNode = currentNodesById.get(node.id);
-        if (!currentNode) return node;
-
-        const position = draggingDeviceIds.has(node.id as DeviceId)
-          ? currentNode.position
-          : node.position;
-
-        return {
-          ...currentNode,
-          ...node,
-          data: { ...node.data, position },
-          dragging: currentNode.dragging,
-          measured: currentNode.measured,
-          position,
-        };
-      });
-
-      return areNodeListsEqual(currentNodes, syncedNodes)
-        ? currentNodes
-        : syncedNodes;
-    });
+    setNodes((currentNodes) =>
+      syncDeviceNodes(currentNodes, nextNodes, draggingDeviceIdsRef.current),
+    );
   }, [
     devices,
     ports,
