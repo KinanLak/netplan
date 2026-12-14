@@ -6,13 +6,19 @@ import { useCurrentSite } from "@/sites/useCurrentSite";
 
 /**
  * A page of a site when there is none to show: the way in for an Admin, and
- * nothing for anyone else (ADR 0041). Sites may exist, all archived (ADR 0033).
+ * a reason for everyone else. Sites may exist, all archived (ADR 0033).
  */
 export function NoSite() {
   const me = useCurrentUser();
   const { sites } = useCurrentSite();
-  if (!me || !isAdmin(me.role)) return null;
+  if (!me) return null;
   const allArchived = (sites?.length ?? 0) > 0;
+  if (!isAdmin(me.role))
+    return (
+      <h1 className="text-lg font-semibold">
+        {allArchived ? "Tous les sites sont archivés" : "Aucun site"}
+      </h1>
+    );
   return (
     <div className="flex justify-center rounded-lg border border-dashed p-8">
       <Link

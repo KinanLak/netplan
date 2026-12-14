@@ -100,7 +100,7 @@ export function SiteRefreshButton({
 /**
  * How fresh the site's data is and when it is next collected, with each
  * source's own age on hover. The same block on the map, in the inventory and
- * in the site's admin page; the map puts "Actualiser" on the site's line.
+ * in the site's admin page.
  */
 export function CollectionFreshness({
   siteId,

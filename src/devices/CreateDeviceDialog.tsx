@@ -73,9 +73,11 @@ export function CreateDeviceDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {/* The fields scroll between a fixed title and fixed buttons. */}
-      <DialogContent className="max-h-[85vh] grid-rows-[auto_minmax(0,1fr)] sm:max-w-lg">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)] gap-5 sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>Créer un équipement</DialogTitle>
+          <DialogTitle className="text-lg font-semibold">
+            Créer un équipement
+          </DialogTitle>
         </DialogHeader>
         {/* Mounted on open, so each new device starts from an empty form. */}
         {open ? (
@@ -159,7 +161,7 @@ function CreateDeviceForm({
       onSubmit={(event) => void handleSubmit(event)}
       className="flex min-h-0 flex-col gap-4"
     >
-      <FieldGroup className="-mx-1 min-h-0 gap-4 overflow-y-auto px-1 pb-1">
+      <FieldGroup className="grid min-h-0 auto-rows-max grid-cols-1 gap-4 overflow-y-auto p-1 sm:grid-cols-2 [&>[data-slot=field]]:min-w-0 [&>[data-slot=field]]:gap-1.5">
         {TEXT_FIELDS.map(({ field, label, mono }) => (
           <Fragment key={field}>
             <Field data-invalid={problem.isInvalid(field)}>
@@ -215,25 +217,31 @@ function CreateDeviceForm({
             ) : null}
           </Fragment>
         ))}
-        <Field data-invalid={problem.isInvalid("macs")}>
+        <Field
+          className="col-span-full"
+          data-invalid={problem.isInvalid("macs")}
+        >
           <FieldLabel htmlFor={`${id}-macs`}>Adresses MAC</FieldLabel>
           <Textarea
             id={`${id}-macs`}
             value={macs}
-            rows={3}
+            rows={2}
             className="font-mono"
             {...problem.invalid("macs")}
             onChange={(event) => setMacs(event.target.value)}
           />
           {problem.errorUnder("macs")}
         </Field>
-        <Field data-invalid={problem.isInvalid("notes")}>
+        <Field
+          className="col-span-full"
+          data-invalid={problem.isInvalid("notes")}
+        >
           <FieldLabel htmlFor={`${id}-notes`}>Notes</FieldLabel>
           <Textarea
             id={`${id}-notes`}
             value={notes}
             maxLength={IDENTITY_TEXT_LIMITS.notes}
-            rows={3}
+            rows={2}
             {...problem.invalid("notes")}
             onChange={(event) => setNotes(event.target.value)}
           />
@@ -241,7 +249,7 @@ function CreateDeviceForm({
         </Field>
       </FieldGroup>
       {problem.formError}
-      <DialogFooter>
+      <DialogFooter className="flex-row justify-end border-t pt-4">
         <Button type="button" variant="outline" onClick={onDone}>
           Annuler
         </Button>

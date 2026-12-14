@@ -1,3 +1,4 @@
+import { PageHeader } from "@/components/app-nav";
 import { Alert02Icon, PauseIcon } from "@hugeicons/core-free-icons";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "convex/react";
@@ -29,7 +30,7 @@ function HealthPage() {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-xl font-semibold">Santé</h1>
+      <PageHeader title="Santé" />
 
       {/* The kill switch holds for the whole server, so every site says it.
           No control here turns it back on: the variable names the way. */}
@@ -121,7 +122,7 @@ function SiteCard({ site, now }: { site: SiteHealth; now: number }) {
   const failedSteps = last?.steps.filter((step) => !step.ok) ?? [];
 
   return (
-    <li className="space-y-4 rounded-lg border p-4">
+    <li className="space-y-4 rounded-lg border bg-card p-4">
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
         <Link
           to="/admin/sites/$siteId"
@@ -349,7 +350,7 @@ function PolledSwitches({
         )}
         {failed > 0 ? `, ${failed} en échec` : ""}
       </summary>
-      <ul className="mt-2 divide-y rounded-lg border">
+      <ul className="mt-2 divide-y rounded-lg border bg-card">
         {ordered.map((entry, index) => (
           <li
             key={`${entry.name}-${index}`}
@@ -432,7 +433,7 @@ function PushHealth({ push, now }: { push: Push; now: number }) {
         </span>
       </p>
       {failing.length > 0 ? (
-        <ul className="divide-y rounded-lg border">
+        <ul className="divide-y rounded-lg border bg-card">
           {failing.map((entry) => (
             <li key={entry.deviceId} className="space-y-0.5 px-3 py-2">
               <p className="flex items-baseline gap-2">

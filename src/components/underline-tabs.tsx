@@ -36,7 +36,11 @@ export function UnderlineTabs<T extends string>({
     document.getElementById(`${idPrefix}-tab-${next.value}`)?.focus();
   };
   return (
-    <div role="tablist" aria-label={label} className="flex gap-6 border-b">
+    <div
+      role="tablist"
+      aria-label={label}
+      className="flex flex-wrap gap-x-4 gap-y-2 border-b sm:gap-x-6"
+    >
       {tabs.map((tab, index) => {
         const selected = tab.value === value;
         return (
@@ -59,7 +63,7 @@ export function UnderlineTabs<T extends string>({
           >
             {tab.label}
             {tab.count === undefined ? null : (
-              <span className="text-muted-foreground tabular-nums">
+              <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground tabular-nums">
                 {tab.count}
               </span>
             )}

@@ -14,7 +14,7 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { StatusDot } from "@/components/StatusDot";
-import { CopyValue } from "@/components/copy-value";
+import { CopyButton, CopyValue } from "@/components/copy-value";
 import { Time } from "@/components/time";
 import { useNow } from "@/hooks/use-now";
 import { Badge } from "@/components/ui/badge";
@@ -58,7 +58,7 @@ const SORTABLE: ReadonlySet<string> = new Set<SortKey>([
 
 // Wide enough for every column to read; narrower windows scroll the table,
 // never the page.
-const NAME_MIN_REM = 14;
+const NAME_MIN_REM = 16;
 const ACTIONS_REM = 3;
 
 /** The "Colonnes" menu: which optional columns show. */
@@ -144,7 +144,7 @@ export function InventoryTable({
   return (
     <div
       data-scroll-restoration-id="inventory-table"
-      className="max-h-[calc(100svh-8rem)] overflow-auto rounded-lg border"
+      className="max-h-[calc(100svh-8rem)] overflow-auto rounded-lg border bg-card"
       style={maxHeight ? { maxHeight } : undefined}
     >
       <table
@@ -174,12 +174,12 @@ export function InventoryTable({
                   {column.label}
                 </SortHeader>
               ) : (
-                <th key={column.id} className="px-4 py-2">
+                <th key={column.id} className="px-2 py-2">
                   {column.label}
                 </th>
               ),
             )}
-            <th className="px-2 py-2">
+            <th className="sticky right-0 bg-muted px-2 py-2">
               <span className="sr-only">Actions</span>
             </th>
           </tr>
@@ -229,7 +229,7 @@ function SortHeader({
           onSort({ key: sortKey, descending: active && !sort.descending })
         }
         className={cn(
-          "flex w-full items-center gap-1 rounded-md px-3 py-1 text-left outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring",
+          "flex w-full items-center gap-1 rounded-md px-1 py-1 text-left outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring",
           active && "text-foreground",
         )}
       >
@@ -246,7 +246,7 @@ function SortHeader({
   );
 }
 
-const CELL = "px-4 py-2.5";
+const CELL = "px-2 py-2.5";
 
 function InventoryItem({
   device,
@@ -320,7 +320,7 @@ function InventoryItem({
         if (row && highlighted) row.scrollIntoView({ block: "center" });
       }}
       className={cn(
-        "cursor-pointer align-baseline transition-colors duration-700 hover:bg-muted",
+        "group/row cursor-pointer align-middle hover:bg-muted",
         highlighted && "bg-accent",
       )}
       // The whole row opens the device's sheet (A96); its own buttons and
@@ -339,7 +339,7 @@ function InventoryItem({
       }}
     >
       <td className={CELL}>
-        <div className="flex min-w-0 items-baseline gap-2">
+        <div className="group/copy flex min-w-0 items-center gap-1">
           <button
             type="button"
             className="truncate rounded-sm text-left font-medium outline-hidden hover:underline focus-visible:ring-2 focus-visible:ring-ring"
@@ -348,14 +348,17 @@ function InventoryItem({
           >
             {device.name}
           </button>
+          {device.hostname && device.hostname === device.name ? (
+            <CopyButton value={device.hostname} label="le hostname" />
+          ) : null}
           {/* Most devices come from an integration; only the others say so. */}
           {source ? null : (
-            <Badge variant="outline" className="shrink-0">
+            <Badge variant="secondary" className="text-muted-foreground">
               Manuel
             </Badge>
           )}
         </div>
-        {device.hostname ? (
+        {device.hostname && device.hostname !== device.name ? (
           <CopyValue
             value={device.hostname}
             label="le hostname"
@@ -365,7 +368,7 @@ function InventoryItem({
         <AbsenceNote source={source} className="text-xs" />
       </td>
       {shows("type") ? (
-        <td className={cn(CELL, "truncate text-muted-foreground")}>
+        <td className={cn(CELL, "text-muted-foreground")}>
           {getDeviceKindLabel(device.type)}
         </td>
       ) : null}
@@ -423,7 +426,7 @@ function InventoryItem({
           {location ? (
             <>
               {location.buildingName}
-              <span className="ms-2 text-muted-foreground">
+              <span className="block truncate text-xs text-muted-foreground">
                 {location.floorName}
               </span>
             </>
@@ -441,7 +444,12 @@ function InventoryItem({
           )}
         </td>
       ) : null}
-      <td className="px-2 py-1.5 align-middle">
+      <td
+        className={cn(
+          "sticky right-0 px-2 py-1.5 group-hover/row:bg-muted",
+          highlighted ? "bg-accent" : "bg-card",
+        )}
+      >
         <DropdownMenu>
           <DropdownMenuTrigger
             aria-label={`Actions pour ${device.name}`}

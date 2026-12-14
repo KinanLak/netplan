@@ -1,4 +1,4 @@
-import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { ReactFlowProvider } from "@xyflow/react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
@@ -12,7 +12,9 @@ import type { ComponentProps } from "react";
 import { useConvex, useQuery } from "convex/react";
 import FlowCanvas from "@/canvas/FlowCanvas";
 import { MapSkeleton } from "@/components/loading-skeletons";
-import AppSidebar from "@/panels/Sidebar";
+import { PageLayout } from "@/components/app-nav";
+import { NoSite } from "@/components/no-site";
+import MapSidebar from "@/panels/Sidebar";
 import { MapEmptyState } from "@/buildings/MapEmptyState";
 import { useFallbackFloor } from "@/buildings/useFallbackFloor";
 import { StructureDialog } from "@/buildings/StructureDialog";
@@ -41,11 +43,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { useShortcutIntentEffect } from "@/hooks/use-shortcuts";
-import { useCurrentUser } from "@/hooks/use-current-user";
 import { useDocumentTitle } from "@/hooks/use-document-title";
-import { Button, buttonVariants } from "@/components/ui/button";
-import { useSignOut } from "@/panels/SidebarAccount";
-import { isAdmin } from "@/lib/roles";
 import { cn } from "@/lib/utils";
 import {
   mapSearch,
@@ -126,7 +124,12 @@ function HomePage() {
       : (currentBuilding?.name ?? site?.name ?? null),
   );
 
-  if (site === null) return <NoSite />;
+  if (site === null)
+    return (
+      <PageLayout>
+        <NoSite />
+      </PageLayout>
+    );
 
   const isBootstrappingMap =
     buildings === undefined ||
@@ -290,7 +293,7 @@ function MapWorkspace({
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-background">
-      <AppSidebar />
+      <MapSidebar />
 
       <SidebarInset className="relative">
         <ReactFlowProvider>
@@ -525,44 +528,5 @@ function SidebarToggle() {
       <HugeiconsIcon icon={SidebarLeftIcon} size={18} strokeWidth={1.5} />
       <ShortcutHintAbsolute action="sidebar-toggle" position="bottom-right" />
     </button>
-  );
-}
-
-function NoSite() {
-  const me = useCurrentUser();
-  const admin = me ? isAdmin(me.role) : false;
-  // Without a site there is no sidebar, which holds the sign-out button.
-  const { signingOut, signOut } = useSignOut();
-  // Sites may exist, all archived (ADR 0033).
-  const { sites } = useCurrentSite();
-  const allArchived = (sites?.length ?? 0) > 0;
-  return (
-    <main className="flex h-screen w-screen flex-col items-center justify-center gap-3 bg-background p-6 text-center">
-      {/* An admin gets the way in; anyone else only learns why the map is
-          missing, since nothing here can bring it back (ADR 0041). */}
-      {admin ? null : (
-        <h1 className="text-lg font-semibold">
-          {allArchived ? "Tous les sites sont archivés" : "Aucun site"}
-        </h1>
-      )}
-      <div className="flex flex-wrap justify-center gap-2">
-        {admin ? (
-          <Link
-            to="/admin/sites"
-            search={allArchived ? {} : { create: true }}
-            className={buttonVariants()}
-          >
-            {allArchived ? "Désarchiver un site" : "Créer un site"}
-          </Link>
-        ) : null}
-        <Button
-          variant="outline"
-          disabled={signingOut}
-          onClick={() => void signOut()}
-        >
-          Se déconnecter
-        </Button>
-      </div>
-    </main>
   );
 }

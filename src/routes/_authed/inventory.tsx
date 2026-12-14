@@ -1,13 +1,15 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Add01Icon, Search01Icon } from "@hugeicons/core-free-icons";
-import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
+import {
+  Add01Icon,
+  ArrowDown01Icon,
+  Search01Icon,
+} from "@hugeicons/core-free-icons";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "convex/react";
-import { useEffect, useId, useState } from "react";
-import { ModeToggle } from "@/components/mode-toggle";
+import { useEffect, useState } from "react";
 import { ListPageSkeleton, ListSkeleton } from "@/components/loading-skeletons";
 import { Pending } from "@/components/pending";
-import { AppNavLinks, UserMenu } from "@/components/app-nav";
-import { NetplanLogo } from "@/components/netplan-logo";
+import { PageLayout, PageHeader } from "@/components/app-nav";
 import { NoSite } from "@/components/no-site";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,7 +21,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { CollectionFreshness } from "@/sites/CollectionFreshness";
 import { coverageByType } from "@/devices/coverage";
 import type { TypeCoverage } from "@/devices/coverage";
 import { getDeviceKindLabel } from "@/devices/deviceKindRegistry";
@@ -50,7 +51,6 @@ import { ColumnPicker, InventoryTable } from "@/inventory/InventoryTable";
 import { useRestoredScroll } from "@/inventory/useRestoredScroll";
 import { useTableRoom } from "@/inventory/useTableRoom";
 import { ImportReviews } from "@/sites/ImportReviews";
-import { SiteSwitcher } from "@/sites/SiteSwitcher";
 import { UnknownMacs } from "@/sites/UnknownMacs";
 import { CreateDeviceDialog } from "@/devices/CreateDeviceDialog";
 import { Segmented } from "@/components/segmented";
@@ -98,41 +98,17 @@ export const Route = createFileRoute("/_authed/inventory")({
 function InventoryPage() {
   const { site } = useCurrentSite();
   return (
-    <div className="flex h-svh flex-col bg-background text-foreground">
-      <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b bg-sidebar px-4 py-2">
-        <Link
-          to="/"
-          search={site ? { site: site.id } : {}}
-          aria-label="Retour au plan"
-        >
-          <NetplanLogo size={30} />
-        </Link>
-        <AppNavLinks site={site?.id} />
-        <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">
-          <div className="w-40 sm:w-56">
-            <SiteSwitcher />
-          </div>
-          <ModeToggle />
-          <UserMenu />
-        </div>
-      </header>
-      <main
-        data-scroll-restoration-id="inventory-page"
-        className="min-w-0 flex-1 overflow-y-auto"
-      >
-        <div className="mx-auto max-w-6xl p-4 md:p-8">
-          {site === undefined ? (
-            <Pending>
-              <ListSkeleton />
-            </Pending>
-          ) : site === null ? (
-            <NoSite />
-          ) : (
-            <SiteInventory key={site.id} site={site} />
-          )}
-        </div>
-      </main>
-    </div>
+    <PageLayout inventory>
+      {site === undefined ? (
+        <Pending>
+          <ListSkeleton />
+        </Pending>
+      ) : site === null ? (
+        <NoSite />
+      ) : (
+        <SiteInventory key={site.id} site={site} />
+      )}
+    </PageLayout>
   );
 }
 
@@ -143,7 +119,7 @@ const PLACEMENT_FILTERS: Array<{ value: Placement; label: string }> = [
 ];
 
 const STATUS_FILTERS: Array<{ value: StatusFilter; label: string }> = [
-  { value: "all", label: "Tous" },
+  { value: "all", label: "Tous les états" },
   { value: "up", label: DEVICE_STATUS_LABELS.up },
   { value: "down", label: DEVICE_STATUS_LABELS.down },
   { value: "stale", label: DEVICE_STATUS_LABELS.stale },
@@ -235,6 +211,11 @@ function SiteInventory({ site }: { site: SiteSummary }) {
       label: getDeviceKindLabel(entry.type),
     })),
   ];
+  const statuses = STATUS_FILTERS.map(({ value, label }) => ({
+    value,
+    label,
+    count: counts.status[value],
+  }));
   const shown = sortRows(applyFilters(all, active), sort);
   const filtered = isFiltered(active);
   const reset = () => update(NO_FILTERS);
@@ -268,21 +249,14 @@ function SiteInventory({ site }: { site: SiteSummary }) {
 
   return (
     <div className="space-y-6">
-      <header className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold">Inventaire</h1>
-          <CollectionFreshness
-            siteId={site.id}
-            className="mt-3 w-fit max-w-sm"
-          />
-        </div>
+      <PageHeader title="Inventaire">
         {canEdit ? (
           <Button onClick={() => setCreating(true)}>
             <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />
             Créer un équipement
           </Button>
         ) : null}
-      </header>
+      </PageHeader>
 
       {canEdit ? <ImportReviews siteId={site.id} /> : null}
 
@@ -332,7 +306,7 @@ function SiteInventory({ site }: { site: SiteSummary }) {
           id="inventory-panel"
           role={macTabs ? "tabpanel" : undefined}
           aria-labelledby={macTabs ? "inventory-tab-devices" : undefined}
-          className="space-y-6"
+          className="@container space-y-2"
         >
           {coverage.length > 0 ? (
             <PlanCoverage
@@ -351,10 +325,10 @@ function SiteInventory({ site }: { site: SiteSummary }) {
               {/* The filters stay in reach while the page scrolls (A63). */}
               <div
                 ref={measureFilters}
-                className="sticky top-0 z-20 -mx-1 space-y-3 bg-background px-1 pt-2 pb-3"
+                className="sticky top-0 z-20 -mx-1 space-y-2 bg-background px-1 py-2"
               >
-                <div className="flex flex-wrap items-center gap-3">
-                  <div className="relative min-w-60 flex-1">
+                <div className="grid grid-cols-2 items-center gap-2 @min-[56rem]:grid-cols-[minmax(12rem,1fr)_12rem_11rem_auto]">
+                  <div className="relative col-span-2 min-w-0 @min-[56rem]:col-span-1">
                     <HugeiconsIcon
                       icon={Search01Icon}
                       size={16}
@@ -376,26 +350,6 @@ function SiteInventory({ site }: { site: SiteSummary }) {
                       </Kbd>
                     )}
                   </div>
-                  <Segmented
-                    label="Emplacement"
-                    value={filters.placement}
-                    onChange={(placement) => update({ placement })}
-                    options={PLACEMENT_FILTERS.map(({ value, label }) => ({
-                      value,
-                      label,
-                      count: counts.placement[value],
-                    }))}
-                  />
-                  <Segmented
-                    label="État"
-                    value={filters.status}
-                    onChange={(status) => update({ status })}
-                    options={STATUS_FILTERS.map(({ value, label }) => ({
-                      value,
-                      label,
-                      count: counts.status[value],
-                    }))}
-                  />
                   <Select
                     items={typeFilters}
                     value={type}
@@ -403,8 +357,8 @@ function SiteInventory({ site }: { site: SiteSummary }) {
                       if (value) update({ type: value });
                     }}
                   >
-                    <SelectTrigger aria-label="Type" className="w-48">
-                      <SelectValue />
+                    <SelectTrigger aria-label="Type" className="w-full min-w-0">
+                      <SelectValue className="min-w-0 truncate" />
                     </SelectTrigger>
                     <SelectContent>
                       {typeFilters.map(({ value, label }) => (
@@ -414,9 +368,42 @@ function SiteInventory({ site }: { site: SiteSummary }) {
                       ))}
                     </SelectContent>
                   </Select>
+                  <Select
+                    items={statuses}
+                    value={filters.status}
+                    onValueChange={(status) => {
+                      if (status) update({ status });
+                    }}
+                  >
+                    <SelectTrigger aria-label="État" className="w-full min-w-0">
+                      <SelectValue className="min-w-0 truncate" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {statuses.map(({ value, label, count }) => (
+                        <SelectItem key={value} value={value}>
+                          {label}{" "}
+                          <span className="ml-auto pl-2 text-muted-foreground tabular-nums">
+                            {count}
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <div className="col-span-2 @min-[56rem]:col-span-1">
+                    <Segmented
+                      label="Emplacement"
+                      value={filters.placement}
+                      onChange={(placement) => update({ placement })}
+                      options={PLACEMENT_FILTERS.map(({ value, label }) => ({
+                        value,
+                        label,
+                        count: counts.placement[value],
+                      }))}
+                    />
+                  </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center justify-between gap-2">
                   <div
                     className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm text-muted-foreground"
                     aria-live="polite"
@@ -554,13 +541,30 @@ function PlanCoverage({
   active: TypeFilter | null;
   onSelect: (type: DeviceType) => void;
 }) {
-  const id = useId();
+  const siteTotal = coverage.reduce((sum, entry) => sum + entry.total, 0);
+  const sitePlaced = coverage.reduce((sum, entry) => sum + entry.placed, 0);
   return (
-    <section aria-labelledby={id} className="space-y-2">
-      <h2 id={id} className="text-sm font-medium">
-        Couverture du plan
-      </h2>
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-6">
+    <details
+      className="group/coverage rounded-lg border bg-card"
+      open={sitePlaced < siteTotal}
+    >
+      <summary className="flex cursor-pointer list-none items-center gap-3 rounded-lg px-3 py-2.5 text-sm focus-visible:ring-2 focus-visible:ring-ring">
+        <HugeiconsIcon
+          icon={ArrowDown01Icon}
+          size={16}
+          className="-rotate-90 transition-transform group-open/coverage:rotate-0"
+        />
+        <span className="font-medium">Couverture du plan</span>
+        <span className="text-muted-foreground tabular-nums">
+          {sitePlaced}/{siteTotal}
+        </span>
+        {sitePlaced < siteTotal ? (
+          <span className="ml-auto text-xs font-medium">
+            {siteTotal - sitePlaced} hors plan
+          </span>
+        ) : null}
+      </summary>
+      <div className="grid grid-cols-2 gap-2 border-t p-2 @2xl:grid-cols-3 @5xl:grid-cols-6">
         {coverage.map(({ type, placed, total }) => {
           const missing = total - placed;
           return (
@@ -571,7 +575,7 @@ function PlanCoverage({
               aria-pressed={active === type}
               onClick={() => onSelect(type)}
               className={cn(
-                "flex flex-col gap-2 rounded-lg border p-3 text-left text-sm outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring enabled:hover:bg-muted",
+                "flex flex-col gap-2 rounded-md p-2 text-left text-sm enabled:border outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring enabled:hover:bg-muted",
                 active === type && "border-primary bg-muted",
               )}
             >
@@ -594,6 +598,6 @@ function PlanCoverage({
           );
         })}
       </div>
-    </section>
+    </details>
   );
 }

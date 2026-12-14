@@ -1,3 +1,4 @@
+import { PageHeader } from "@/components/app-nav";
 import {
   Link,
   createFileRoute,
@@ -111,16 +112,16 @@ function SiteContent({ site }: { site: Site }) {
     (part) => part.id !== "correspondances" || (integrations?.length ?? 0) > 0,
   );
   return (
-    <div className="space-y-8">
-      <header className="space-y-1">
+    <div className="@container/site space-y-6">
+      <div className="space-y-2">
         <Link
           to="/admin/sites"
-          className="text-sm text-muted-foreground hover:text-foreground"
+          search={{ site: site.id }}
+          className="text-sm text-muted-foreground hover:text-foreground hover:underline"
         >
-          Sites
+          Retour aux sites
         </Link>
-        <div className="flex items-center justify-between gap-4">
-          <h1 className="text-xl font-semibold">{site.name}</h1>
+        <PageHeader title={site.name}>
           <Link
             to="/"
             search={{ site: site.id }}
@@ -128,8 +129,8 @@ function SiteContent({ site }: { site: Site }) {
           >
             Voir le plan
           </Link>
-        </div>
-      </header>
+        </PageHeader>
+      </div>
       {site.archived ? <ArchivedNotice site={site} /> : null}
       <SiteNav parts={parts} />
       {site.archived ? null : (
