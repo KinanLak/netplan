@@ -102,6 +102,7 @@ beforeAll(() => {
             authorization_endpoint: `${ISSUER}/protocol/openid-connect/auth`,
             token_endpoint: `${ISSUER}/protocol/openid-connect/token`,
             userinfo_endpoint: `${ISSUER}/protocol/openid-connect/userinfo`,
+            end_session_endpoint: `${ISSUER}/protocol/openid-connect/logout`,
           }),
         );
       }
@@ -147,15 +148,15 @@ afterAll(() => {
  */
 async function keycloakLogin(t: TestBackend, login: Login) {
   nextLogin = login;
-  const start = await post(t, "/sign-in/oauth2", {
-    providerId: "keycloak",
+  const start = await post(t, "/sign-in/social", {
+    provider: "keycloak",
     callbackURL: "/",
     errorCallbackURL: "/login",
   });
   const { url } = (await start.json()) as { url: string };
   const state = new URL(url).searchParams.get("state") ?? "";
   const callback = await t.fetch(
-    `/api/auth/oauth2/callback/keycloak?${new URLSearchParams({ code: "code", state, iss: ISSUER })}`,
+    `/api/auth/callback/keycloak?${new URLSearchParams({ code: "code", state, iss: ISSUER })}`,
     { headers: { cookie: cookieOf(start) }, redirect: "manual" },
   );
   return {
@@ -262,7 +263,7 @@ describe("Keycloak sign-in", () => {
       roles: [],
     });
     expect(new URL(location, SITE).searchParams.get("error")).toBe(
-      "unable_to_link_account",
+      "ACCOUNT_NOT_LINKED",
     );
     const accounts = await t.run((ctx) =>
       ctx.runQuery(components.betterAuth.adapter.findMany, {
@@ -297,28 +298,51 @@ describe("Keycloak sign-in", () => {
     // Signed in, as linking requires: a local account linking a Keycloak
     // identity would keep its role at password logins.
     const { cookie } = await keycloakLogin(t, { ...camille, roles: [] });
-    for (const [path, body] of [
-      ["/oauth2/link", { providerId: "keycloak", callbackURL: "/" }],
-      ["/link-social", { provider: "keycloak", callbackURL: "/" }],
-    ] as const) {
-      const response = await t.fetch(`/api/auth${path}`, {
-        method: "POST",
-        headers: { "content-type": "application/json", origin: SITE, cookie },
-        body: JSON.stringify(body),
-      });
-      expect(response.status).toBe(404);
-    }
+    const response = await t.fetch("/api/auth/link-social", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: SITE, cookie },
+      body: JSON.stringify({ provider: "keycloak", callbackURL: "/" }),
+    });
+    expect(response.status).toBe(404);
   });
 
   it("sends a login cancelled in Keycloak back to the login page", async () => {
     const t = withMail();
+    const start = await post(t, "/sign-in/social", {
+      provider: "keycloak",
+      callbackURL: "/",
+      errorCallbackURL: "/login",
+    });
+    const { url } = (await start.json()) as { url: string };
+    const state = new URL(url).searchParams.get("state") ?? "";
     const callback = await t.fetch(
-      "/api/auth/oauth2/callback/keycloak?error=access_denied",
-      { redirect: "manual" },
+      `/api/auth/callback/keycloak?${new URLSearchParams({ error: "access_denied", state, iss: ISSUER })}`,
+      { headers: { cookie: cookieOf(start) }, redirect: "manual" },
     );
     expect(callback.headers.get("location")).toStartWith(
-      `${SITE}/login?error=access_denied`,
+      "/login?error=access_denied",
     );
+    // Without its state, better-auth cannot tell where the login began.
+    const lost = await t.fetch(
+      "/api/auth/callback/keycloak?error=access_denied",
+      { redirect: "manual" },
+    );
+    expect(lost.headers.get("location")).toStartWith(
+      `${SITE}/login?error=state_not_found`,
+    );
+  });
+
+  it("signs out of NetPlan only, leaving the Keycloak session", async () => {
+    const t = withMail();
+    const { cookie } = await keycloakLogin(t, { ...camille, roles: [] });
+    const signOut = await t.fetch("/api/auth/sign-out", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: SITE, cookie },
+      body: "{}",
+    });
+    expect(signOut.status).toBe(200);
+    expect(JSON.stringify(await signOut.json())).not.toContain(ISSUER);
+    expect(await sessionOf(t, cookie)).toBeNull();
   });
 
   it("is off without a client secret", async () => {
@@ -327,8 +351,8 @@ describe("Keycloak sign-in", () => {
     try {
       const options = await t.fetch("/api/auth/sign-in-options");
       expect(await options.json()).toEqual({ keycloak: false });
-      const start = await post(t, "/sign-in/oauth2", {
-        providerId: "keycloak",
+      const start = await post(t, "/sign-in/social", {
+        provider: "keycloak",
         callbackURL: "/",
       });
       expect(start.ok).toBe(false);
@@ -375,8 +399,8 @@ describe("Keycloak role refresh", () => {
   it("asks for an offline token, so the hourly refresh outlives Keycloak's idle session", async () => {
     const t = withMail();
     nextLogin = { ...camille, roles: [] };
-    const start = await post(t, "/sign-in/oauth2", {
-      providerId: "keycloak",
+    const start = await post(t, "/sign-in/social", {
+      provider: "keycloak",
       callbackURL: "/",
     });
     const { url } = (await start.json()) as { url: string };
@@ -595,7 +619,7 @@ describe("handing a local account to Keycloak", () => {
     expect(signedIn.status).toBe(200);
     expect(
       errorOf((await keycloakLogin(t, { ...lou, roles: [] })).location),
-    ).toBe("unable_to_link_account");
+    ).toBe("ACCOUNT_NOT_LINKED");
 
     await admin.mutation(api.users.handOverToKeycloak, { userId });
     expect(await kind()).toBe("awaiting-keycloak");
@@ -641,7 +665,7 @@ describe("handing a local account to Keycloak", () => {
     });
     expect(
       errorOf((await keycloakLogin(t, { ...lou, roles: [] })).location),
-    ).toBe("unable_to_link_account");
+    ).toBe("ACCOUNT_NOT_LINKED");
   });
 
   it("can be cancelled before it completes, leaving a used account to invite again", async () => {
@@ -654,7 +678,7 @@ describe("handing a local account to Keycloak", () => {
     expect(await kind()).toBe("invited");
     expect(
       errorOf((await keycloakLogin(t, { ...lou, roles: [] })).location),
-    ).toBe("unable_to_link_account");
+    ).toBe("ACCOUNT_NOT_LINKED");
     // It was used, so it is not deleted like a mistaken invitation.
     await expect(
       admin.mutation(api.users.cancelInvitation, { userId }),
@@ -837,7 +861,7 @@ describe("Keycloak role mapping", () => {
     expect(await admin.query(api.authSettings.keycloak, {})).toEqual({
       issuer: ISSUER,
       clientId: "netplan",
-      redirectUri: `${SITE}/api/auth/oauth2/callback/keycloak`,
+      redirectUri: `${SITE}/api/auth/callback/keycloak`,
       editorRole: "netplan-editor",
       adminRole: null,
       acceptGroups: false,

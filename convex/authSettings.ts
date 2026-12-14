@@ -45,7 +45,7 @@ export const keycloak = adminQuery({
     return {
       issuer: config?.issuer ?? null,
       clientId: config?.clientId ?? null,
-      redirectUri: `${site}/api/auth/oauth2/callback/keycloak`,
+      redirectUri: `${site}/api/auth/callback/keycloak`,
       ...(await roleMapping(ctx)),
     };
   },

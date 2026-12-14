@@ -80,8 +80,8 @@ function LoginPage() {
     const back = target ? `?redirect=${encodeURIComponent(target)}` : "";
     // On success the client follows the redirect to Keycloak.
     const failure = await requestFailure(
-      authClient.signIn.oauth2({
-        providerId: "keycloak",
+      authClient.signIn.social({
+        provider: "keycloak",
         callbackURL: target ?? "/",
         errorCallbackURL: `/login${back}`,
       }),

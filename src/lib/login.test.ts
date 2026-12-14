@@ -165,7 +165,7 @@ describe("requestFailure", () => {
 
 describe("keycloakErrorMessage", () => {
   it("says why Keycloak could not sign the user in", () => {
-    expect(keycloakErrorMessage("unable_to_link_account")).toContain(
+    expect(keycloakErrorMessage("ACCOUNT_NOT_LINKED")).toContain(
       "déjà un compte NetPlan",
     );
     expect(keycloakErrorMessage("BANNED_USER")).toBe(
