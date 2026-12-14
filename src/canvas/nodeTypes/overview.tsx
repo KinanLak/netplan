@@ -3,7 +3,6 @@ import {
   memo,
   use,
   useEffect,
-  useRef,
   useSyncExternalStore,
 } from "react";
 import { useUpdateNodeInternals, useViewportStore } from "@xyflow/react";
@@ -15,9 +14,12 @@ import {
   PlugSocketIcon,
 } from "@hugeicons/core-free-icons";
 import type { IconSvgElement } from "@hugeicons/react";
+import { SOCKET_HANDLE, STATUS_HANDLE } from "@/canvas/cablePaths";
 import { useIsSocketSeen } from "@/canvas/seenSockets";
+import { shownPorts } from "@/devices/portState";
 import type { DeviceNodeData } from "@/devices/reactFlowDeviceAdapter";
 import type { DeviceStatus, DeviceType } from "@/types/map";
+import { CableHandle } from "./CableHandle";
 import NetworkNode from "./NetworkNode";
 import { areDeviceNodePropsEqual } from "./memo";
 
@@ -33,15 +35,27 @@ const useIsOverview = () =>
 
 /**
  * The devices the map draws whole whatever the zoom: those a shown cable
- * path or a cable being drawn joins, since only a whole node has the
- * handles a cable meets. Each node reads only its own membership, so a
+ * path or a cable being drawn joins, so the cable meets their handles where
+ * the whole node has them. Each node reads only its own membership, so a
  * change re-renders the nodes that enter or leave.
+ *
+ * Also the nodes whose handles React Flow last measured on their outline.
+ * It measures a node when it first appears or changes size, and an outline
+ * is as large as the whole node: a node that leaves the view and comes back
+ * whole keeps its outline's handles. Kept here, not in the node, which the
+ * map unmounts out of view.
  */
 export const createDetailedDevices = () => {
   let ids: ReadonlySet<string> = new Set();
   const listeners = new Set<() => void>();
+  const measuredAsOutline = new Set<string>();
   return {
     has: (id: string) => ids.has(id),
+    markMeasuredAsOutline: (id: string) => {
+      measuredAsOutline.add(id);
+    },
+    /** Whether `id` was measured as an outline since; forgets it. */
+    takeMeasuredAsOutline: (id: string) => measuredAsOutline.delete(id),
     set(next: ReadonlySet<string>) {
       if (next.size === ids.size && [...next].every((id) => ids.has(id))) {
         return;
@@ -66,8 +80,10 @@ export const DetailedDevicesContext = createContext<DetailedDevices | null>(
 
 const NO_DETAILED: DetailedDevices = createDetailedDevices();
 
+const useDetailedDevices = () => use(DetailedDevicesContext) ?? NO_DETAILED;
+
 const useIsDetailed = (id: string) => {
-  const detailed = use(DetailedDevicesContext) ?? NO_DETAILED;
+  const detailed = useDetailedDevices();
   return useSyncExternalStore(
     detailed.subscribe,
     () => detailed.has(id),
@@ -76,27 +92,25 @@ const useIsDetailed = (id: string) => {
 };
 
 /**
- * React Flow measures a node's handles when its size changes, and an
- * outline is as large as the whole node: a node drawn whole since its last
- * measure asks once a cable needs its handles. Asking for every node at
- * once, as a zoom across `OVERVIEW_ZOOM` would, froze the map for most of a
- * second on a large floor.
+ * A whole node whose handles were last measured on its outline asks React
+ * Flow to measure them again once a cable joins it, not before: asking for
+ * every node at once, as a zoom across `OVERVIEW_ZOOM` would, froze the map
+ * for most of a second on a large floor.
  */
 const useHandlesMeasuredWhenJoined = (
   id: string,
   isOutline: boolean,
   isJoined: boolean,
 ) => {
+  const detailed = useDetailedDevices();
   const updateNodeInternals = useUpdateNodeInternals();
-  const isStale = useRef(isOutline);
   useEffect(() => {
     if (isOutline) {
-      isStale.current = true;
-    } else if (isJoined && isStale.current) {
-      isStale.current = false;
+      detailed.markMeasuredAsOutline(id);
+    } else if (isJoined && detailed.takeMeasuredAsOutline(id)) {
       updateNodeInternals(id);
     }
-  }, [id, isOutline, isJoined, updateNodeInternals]);
+  }, [detailed, id, isOutline, isJoined, updateNodeInternals]);
 };
 
 type Look = {
@@ -105,17 +119,37 @@ type Look = {
   surface: string;
   /** The type's icon, for the types whose whole node shows one. */
   glyph?: IconSvgElement;
+  /** The handles of its whole node, which a cable path may name. */
+  handles: (device: DeviceNodeData) => ReadonlyArray<string>;
 };
 
 const BAR = "bg-linear-to-b from-secondary to-secondary/80";
+const NO_HANDLES = () => [];
+const PORT_HANDLES = (device: DeviceNodeData) =>
+  shownPorts(device.ports).map((port) => port.id);
 
 const LOOKS: Record<DeviceType, Look> = {
-  rack: { live: false, surface: BAR },
-  switch: { live: true, surface: BAR },
-  pc: { live: true, surface: "bg-card", glyph: ComputerIcon },
-  "wall-port": { live: false, surface: "bg-card", glyph: PlugSocketIcon },
-  "patch-panel": { live: false, surface: BAR },
-  endpoint: { live: true, surface: "bg-card", glyph: DeviceAccessIcon },
+  rack: { live: false, surface: BAR, handles: NO_HANDLES },
+  switch: { live: true, surface: BAR, handles: PORT_HANDLES },
+  pc: {
+    live: true,
+    surface: "bg-card",
+    glyph: ComputerIcon,
+    handles: () => [STATUS_HANDLE],
+  },
+  "wall-port": {
+    live: false,
+    surface: "bg-card",
+    glyph: PlugSocketIcon,
+    handles: () => [SOCKET_HANDLE],
+  },
+  "patch-panel": { live: false, surface: BAR, handles: PORT_HANDLES },
+  endpoint: {
+    live: true,
+    surface: "bg-card",
+    glyph: DeviceAccessIcon,
+    handles: () => [STATUS_HANDLE],
+  },
 };
 
 // A thicker line than the whole node's icon, which an outline draws larger
@@ -196,7 +230,13 @@ function DeviceOutline({
             }`
           : look.surface
       }
-    />
+    >
+      {/* At its middle: a path that ends on a device out of view, which the
+          map does not render, still has an end until it comes into view. */}
+      {look.handles(device).map((handle) => (
+        <CableHandle key={handle} id={handle} />
+      ))}
+    </NetworkNode>
   );
 }
 
