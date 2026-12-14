@@ -52,7 +52,8 @@ per identifier typed, with no limit shared between people (ADR 0036).
 - **Roles.** `reader`, `editor` and `admin` on the better-auth user, shown as
   Lecteur, Éditeur and Admin. Public Convex functions are built only with the
   role builders of `convex/lib/functions.ts` (a lint rule forbids the raw
-  ones), which refuse a missing, expired or banned session;
+  ones), which refuse a missing, expired or banned session, read in one
+  call into the component (`convex/betterAuth/session.ts`, ADR 0044);
   `convex/authorization.test.ts` lists the level of each function. A
   Lecteur's map is read-only, and presence (`convex/presences.ts`) shows each
   signed-in user's name, one entry per user however many tabs they have open.
