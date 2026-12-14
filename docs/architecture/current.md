@@ -30,7 +30,8 @@ days of history and can write where it saw each device back to NetBox (ADR
 A durable change is a `MapOperation` (`src/map-engine/types.ts`). The client
 applies it optimistically through `src/map-engine/`, queues it in an outbox
 (`src/map-session/`) and sends it to `api.mapOperations.apply`. The server
-re-plans the operation against its own state and is authoritative: floors,
+re-plans the operation against its own state, read only around the places
+the operation touches (ADR 0047), and is authoritative: floors,
 object ids, collisions, cable endpoints, orthogonal wall geometry and
 device-delete cable cleanup are all validated there. Undo is an inverse
 operation built by `buildInverseOperation`. Each floor carries a revision that

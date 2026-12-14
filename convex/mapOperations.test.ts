@@ -458,10 +458,10 @@ describe("mapOperations.apply", () => {
           {
             id: "wall:blocker",
             floorId,
-            start: { x: 0, y: 40 },
-            end: { x: 80, y: 40 },
+            start: { x: 30, y: 40 },
+            end: { x: 30, y: 40 },
             color: "concrete",
-            geometryKey: "0:40:80:40",
+            geometryKey: "30:40:30:40",
           },
         ],
       },
@@ -485,6 +485,79 @@ describe("mapOperations.apply", () => {
 
     expect(result.status).toBe("rejected");
     expect(result.error).toBe("L'équipement chevauche un mur.");
+  });
+
+  it("finds a large device far from a change that it still reaches", async () => {
+    const t = await signedInTest();
+    const floorId = await freshFloor(t);
+    const wide = {
+      ...device("device:wide", floorId, 0, 0),
+      size: { width: 3000, height: 600 },
+    };
+    // The floor's first operations read it whole and learn its largest
+    // device; the later ones read only around their place.
+    for (const [seq, item] of [
+      [1, wide],
+      [2, device("device:far", floorId, 5000, 5000)],
+    ] as const) {
+      const result = await t.mutation(api.mapOperations.apply, {
+        operation: { kind: "device.create", meta: meta(seq), device: item },
+      });
+      expect(result.status).toBe("applied");
+    }
+
+    const into = await t.mutation(api.mapOperations.apply, {
+      operation: {
+        kind: "devices.move",
+        meta: meta(3),
+        from: [{ deviceId: "device:far", position: { x: 5000, y: 5000 } }],
+        offset: { x: -2500, y: -4800 },
+      },
+    });
+    const beside = await t.mutation(api.mapOperations.apply, {
+      operation: {
+        kind: "device.create",
+        meta: meta(4),
+        device: device("device:beside", floorId, 3000, 0),
+      },
+    });
+
+    // Its far corner, read through the floor's largest device.
+    const corner = await t.mutation(api.mapOperations.apply, {
+      operation: {
+        kind: "device.create",
+        meta: meta(5),
+        device: device("device:corner", floorId, 2950, 550),
+      },
+    });
+
+    expect(into.error).toBe("L'équipement chevauche un autre équipement.");
+    expect(beside.status).toBe("applied");
+    expect(corner.error).toBe("L'équipement chevauche un autre équipement.");
+  });
+
+  it("refuses a wall longer than one cell", async () => {
+    const t = await signedInTest();
+    const floorId = await freshFloor(t);
+
+    const result = await t.mutation(api.mapOperations.apply, {
+      operation: {
+        kind: "walls.add",
+        meta: meta(1),
+        walls: [
+          {
+            id: "wall:long",
+            floorId,
+            start: { x: 0, y: 40 },
+            end: { x: 80, y: 40 },
+            color: "concrete",
+            geometryKey: "0:40:80:40",
+          },
+        ],
+      },
+    });
+
+    expect(result.error).toBe("La forme du mur est invalide.");
   });
 
   it("lays a cable to another floor of the site, shown on both, and leaves out one to another site", async () => {
@@ -725,17 +798,17 @@ describe("mapOperations.apply", () => {
             id: "wall:safe-before-reject",
             floorId,
             start: { x: 200, y: 200 },
-            end: { x: 280, y: 200 },
+            end: { x: 220, y: 200 },
             color: "sand",
-            geometryKey: "200:200:280:200",
+            geometryKey: "200:200:220:200",
           },
           {
             id: "wall:collides",
             floorId,
-            start: { x: 0, y: 40 },
-            end: { x: 80, y: 40 },
+            start: { x: 30, y: 40 },
+            end: { x: 30, y: 40 },
             color: "concrete",
-            geometryKey: "0:40:80:40",
+            geometryKey: "30:40:30:40",
           },
         ],
       },

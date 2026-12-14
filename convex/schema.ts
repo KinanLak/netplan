@@ -155,11 +155,14 @@ export default defineSchema({
     floorId: v.string(),
     position,
     size,
+    /** The band of `position.y` a map operation reads it by (ADR 0047). */
+    row: v.number(),
     updatedAt: v.number(),
     updatedBy: v.string(),
   })
     .index("by_device", ["deviceId"])
-    .index("by_floor", ["floorId"]),
+    .index("by_floor", ["floorId"])
+    .index("by_floor_row", ["floorId", "row", "position.x"]),
 
   // Imported devices that wait for a person (ADR 0022): a suggestion when
   // only a hostname matches, a conflict when the match is ambiguous.
@@ -306,12 +309,14 @@ export default defineSchema({
     end: position,
     color: wallColor,
     geometryKey: v.string(),
+    /** The grid row of `start`, which a map operation reads it by (ADR 0047). */
+    row: v.number(),
     updatedAt: v.number(),
     updatedBy: v.string(),
   })
     .index("by_object_id", ["objectId"])
     .index("by_floor", ["floorId"])
-    .index("by_floor_geometry", ["floorId", "geometryKey"]),
+    .index("by_floor_row", ["floorId", "row", "start.x"]),
 
   // A device's ports (ADR 0022). Netplan names the ports of a manual device;
   // a source's come with their external id.
@@ -407,6 +412,14 @@ export default defineSchema({
   documentRevisions: defineTable({
     floorId: v.string(),
     revision: v.number(),
+    /**
+     * The widest and tallest device the floor has held, never shrinking, so
+     * a map operation knows how far around a place to look (ADR 0047).
+     * Absent until an operation has read the whole floor once.
+     */
+    deviceExtent: v.optional(
+      v.object({ width: v.number(), height: v.number() }),
+    ),
     updatedAt: v.number(),
   }).index("by_floor", ["floorId"]),
 

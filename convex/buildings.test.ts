@@ -215,6 +215,7 @@ describe("buildings", () => {
         end: { x: 50, y: 0 },
         color: "sand",
         geometryKey: "0:0:50:0",
+        row: 0,
         updatedAt: 0,
         updatedBy: "test",
       });
