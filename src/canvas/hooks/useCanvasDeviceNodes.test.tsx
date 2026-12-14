@@ -21,7 +21,79 @@ const device: Device = {
   metadata: {},
 };
 
+const renderNodes = (initialProps: {
+  devices: Array<Device>;
+  selectedDeviceId: DeviceId | null;
+}) =>
+  renderHook(
+    ({
+      devices,
+      selectedDeviceId,
+    }: {
+      devices: Array<Device>;
+      selectedDeviceId: DeviceId | null;
+    }) =>
+      useCanvasDeviceNodes({
+        devices,
+        ports: [],
+        currentFloorId: floorId,
+        selectedDeviceId,
+        selectedDeviceIdSet: new Set(),
+        isMultiSelectMode: false,
+        activeDrawTool: "device",
+        canEditDevices: true,
+        checkCollision: () => false,
+        updateDevicePosition: () => {},
+        moveDevices: () => true,
+        canMoveDevices: () => true,
+        selectDevice: () => {},
+        setSelectedDevices: () => {},
+        setHoveredDevice: () => {},
+      }),
+    { initialProps },
+  );
+
 describe("useCanvasDeviceNodes", () => {
+  // A node re-renders when its data changes identity: selecting one device
+  // must not re-render every other device of the floor.
+  it("keeps the data of the nodes a change leaves alone", async () => {
+    const other: Device = {
+      ...device,
+      id: "device-b" as DeviceId,
+      name: "PC B",
+      position: { x: 140, y: 0 },
+      metadata: { status: "up" },
+    };
+    const devices = [device, other];
+    const { result, rerender } = renderNodes({
+      devices,
+      selectedDeviceId: null,
+    });
+    await waitFor(() => expect(result.current.nodes).toHaveLength(2));
+    const [firstData, otherData] = result.current.nodes.map(
+      (node) => node.data,
+    );
+
+    rerender({ devices, selectedDeviceId: deviceId });
+    await waitFor(() => expect(result.current.nodes[0].selected).toBe(true));
+    expect(result.current.nodes[0].data).toBe(firstData);
+    expect(result.current.nodes[1].data).toBe(otherData);
+
+    // Convex sends equal values as new objects.
+    rerender({
+      devices: [device, { ...other, metadata: { status: "up" } }],
+      selectedDeviceId: deviceId,
+    });
+    rerender({
+      devices: [device, { ...other, metadata: { status: "down" } }],
+      selectedDeviceId: deviceId,
+    });
+    await waitFor(() =>
+      expect(result.current.nodes[1].data.metadata.status).toBe("down"),
+    );
+    expect(result.current.nodes[0].data).toBe(firstData);
+  });
+
   it("preserves an in-flight drag position when node metadata resyncs", async () => {
     const updateDevicePosition = mock(() => {});
     const { result, rerender } = renderHook(

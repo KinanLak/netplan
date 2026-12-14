@@ -114,7 +114,8 @@ export function useFloorViewport(reactFlow: ReactFlowInstance) {
           ease: easeOutCubic,
         },
       )
-      .then(() => flashDeviceNode(device.id));
+      // A device enters the page once in view (ADR 0043): by the next frame.
+      .then(() => requestAnimationFrame(() => flashDeviceNode(device.id)));
   });
 
   useOnViewportChange({

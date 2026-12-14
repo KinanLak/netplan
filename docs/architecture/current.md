@@ -294,6 +294,11 @@ Built by lot 3b (ADR 0025) and redrawn by the UX lot U3 (ADR 0029).
   carry at their ports, socket icons and status dots, curved and coloured by
   the link at the switch end; end labels show only where they cover no
   other device.
+- **Far view (ADR 0043).** Only the devices in view are rendered, and below
+  a zoom of 0.4 each is its outline (`src/canvas/nodeTypes/overview.tsx`),
+  except those a shown path or a cable being drawn joins, so the cable meets
+  their handles where the whole node has them. An outline carries its
+  handles at its middle, for a path that ends out of view.
 - **Cable editing.** In edit mode a port is a grip
   (`src/canvas/cableDrawing.ts`): a free one draws a cable to another device
   of the floor, and a cabled one offers to unplug it. Both go through
