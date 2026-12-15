@@ -17,13 +17,21 @@ export interface NetworkNodeProps {
   height: number;
   /** Additional CSS classes */
   className?: string;
-  /** Content inside the node */
-  children: React.ReactNode;
+  /** Content inside the node; none for an outline (ADR 0043) */
+  children?: React.ReactNode;
+  /**
+   * An outline on a far view (ADR 0043): no resting shadow or transition,
+   * and `className` taken as it is, all three costly a thousand times over.
+   */
+  outline?: boolean;
   /** React 19: ref is a regular prop for function components */
   ref?: React.Ref<HTMLDivElement>;
 }
 
 type Tone = DeviceStatus | "passive";
+
+const join = (...classes: Array<string | false | undefined>) =>
+  classes.filter(Boolean).join(" ");
 
 const borderOf = (tone: Tone) =>
   tone === "passive" ? "border-border" : DEVICE_STATUS_CLASSES[tone].border;
@@ -57,6 +65,7 @@ export default function NetworkNode({
   height,
   className,
   children,
+  outline = false,
   ref,
 }: NetworkNodeProps) {
   const isEditMode = useIsEditMode();
@@ -70,15 +79,16 @@ export default function NetworkNode({
   return (
     <div
       ref={ref}
-      className={cn(
-        "network-node relative rounded-sm border-2 transition-all duration-200",
+      className={(outline ? join : cn)(
+        "network-node relative rounded-sm border-2",
+        !outline && "transition-all duration-200",
         isEditMode ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
         borderOf(tone),
         isSelected
           ? SELECTED_GLOWS[tone]
           : isHighlighted
             ? SHOWN_GLOWS[tone]
-            : "shadow-md",
+            : !outline && "shadow-md",
         className,
       )}
       style={{ width, height }}

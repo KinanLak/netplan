@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ConnectionMode,
   ReactFlow,
@@ -33,6 +33,11 @@ import {
 } from "@/canvas/components/CablePathLayer";
 import { edgeTypes } from "@/canvas/edges/CablePathEdge";
 import { SeenSocketsContext, useFloorSeenSockets } from "@/canvas/seenSockets";
+import {
+  DetailedDevicesContext,
+  DeviceGlyphStyles,
+  createDetailedDevices,
+} from "@/canvas/nodeTypes/overview";
 import { BlockedSpots } from "@/canvas/components/BlockedSpots";
 import { MapLabelsLayer } from "@/canvas/components/MapLabelsLayer";
 import { EmptyFloorHint } from "@/canvas/components/EmptyFloorHint";
@@ -313,6 +318,18 @@ export default function FlowCanvas() {
     fitViewport,
   });
   const cablePaths = useShownCablePaths();
+  // A device a shown path or a cable being drawn joins stays whole on a far
+  // view (ADR 0043), so the cable finds its handles.
+  const [detailedDevices] = useState(createDetailedDevices);
+  const draftDeviceId = useMapStore((s) => s.cableDraft?.deviceId);
+  useLayoutEffect(() => {
+    detailedDevices.set(
+      new Set([
+        ...cablePaths.edges.flatMap((edge) => [edge.source, edge.target]),
+        ...(draftDeviceId ? [draftDeviceId] : []),
+      ]),
+    );
+  }, [detailedDevices, cablePaths.edges, draftDeviceId]);
   const { placeAtPointer } = usePlaceFromInventory();
 
   // A device dragged from the « Placer » panel lands where it is dropped (C2).
@@ -396,79 +413,86 @@ export default function FlowCanvas() {
           className="h-full w-full"
         >
           <SeenSocketsContext value={seenSockets}>
-            <ReactFlow<DeviceNode>
-              nodes={nodes}
-              edges={cablePaths.edges}
-              edgeTypes={edgeTypes}
-              // Cables join port handles whatever their type (ADR 0029); the
-              // map draws them itself, so nothing connects through React Flow.
-              connectionMode={ConnectionMode.Loose}
-              nodesConnectable={false}
-              edgesFocusable={false}
-              onNodesChange={handleNodesChange}
-              onNodeClick={handleNodeClick}
-              onNodeMouseEnter={handleNodeMouseEnter}
-              onNodeMouseLeave={handleNodeMouseLeave}
-              onNodeDragStart={handleNodeDragStart}
-              onNodeDragStop={handleNodeDragStop}
-              onNodeContextMenu={handleNodeContextMenu}
-              onSelectionStart={() => {
-                boxSelectingRef.current = true;
-              }}
-              onSelectionEnd={() => {
-                boxSelectingRef.current = false;
-              }}
-              onSelectionChange={({ nodes: selectedNodes }) => {
-                if (!isMultiSelectMode && !boxSelectingRef.current) return;
-                setSelectedDevices(
-                  selectedNodes.map((node) => node.id as DeviceId),
-                );
-              }}
-              onPaneClick={paneBridge.onPaneClick}
-              onPaneMouseMove={paneBridge.onPaneMouseMove}
-              onPaneContextMenu={handlePaneContextMenu}
-              onMoveStart={handleMoveStart}
-              onMoveEnd={handleMoveEnd}
-              nodeTypes={nodeTypes}
-              snapToGrid={true}
-              snapGrid={SNAP_GRID}
-              minZoom={minZoom}
-              maxZoom={FLOW_CANVAS_MAX_ZOOM}
-              panOnDrag={isMultiSelectMode ? RIGHT_MOUSE_PAN_BUTTON : panOnDrag}
-              // The wheel zooms; arrow keys and Tab never reach the nodes, whose
-              // own keyboard moves were never saved (ADR 0030).
-              zoomOnScroll
-              panOnScroll={false}
-              disableKeyboardA11y
-              nodesFocusable={false}
-              selectionOnDrag={isMultiSelectMode}
-              selectionKeyCode={canEditDevices ? "Shift" : null}
-              multiSelectionKeyCode={null}
-              deleteKeyCode={null}
-              nodesDraggable={canEditDevices}
-              className={cn(isCursorDragging && "canvas-cursor-grabbing")}
-              // The app's own tokens colour the plan in both themes; React
-              // Flow's dark theme would paint its pane over them.
-              forceColorMode="light"
-              // Cables stay under the devices they meet, selected or not.
-              elevateEdgesOnSelect={false}
-              proOptions={PRO_OPTIONS}
-              ariaLabelConfig={ARIA_LABEL_CONFIG}
-            >
-              <FlowCanvasBackground />
-              <FloorOverlayLayer />
-              <OverlayGizmo />
+            <DetailedDevicesContext value={detailedDevices}>
+              <ReactFlow<DeviceNode>
+                nodes={nodes}
+                edges={cablePaths.edges}
+                edgeTypes={edgeTypes}
+                // Cables join port handles whatever their type (ADR 0029); the
+                // map draws them itself, so nothing connects through React Flow.
+                connectionMode={ConnectionMode.Loose}
+                nodesConnectable={false}
+                edgesFocusable={false}
+                onNodesChange={handleNodesChange}
+                onNodeClick={handleNodeClick}
+                onNodeMouseEnter={handleNodeMouseEnter}
+                onNodeMouseLeave={handleNodeMouseLeave}
+                onNodeDragStart={handleNodeDragStart}
+                onNodeDragStop={handleNodeDragStop}
+                onNodeContextMenu={handleNodeContextMenu}
+                onSelectionStart={() => {
+                  boxSelectingRef.current = true;
+                }}
+                onSelectionEnd={() => {
+                  boxSelectingRef.current = false;
+                }}
+                onSelectionChange={({ nodes: selectedNodes }) => {
+                  if (!isMultiSelectMode && !boxSelectingRef.current) return;
+                  setSelectedDevices(
+                    selectedNodes.map((node) => node.id as DeviceId),
+                  );
+                }}
+                onPaneClick={paneBridge.onPaneClick}
+                onPaneMouseMove={paneBridge.onPaneMouseMove}
+                onPaneContextMenu={handlePaneContextMenu}
+                onMoveStart={handleMoveStart}
+                onMoveEnd={handleMoveEnd}
+                nodeTypes={nodeTypes}
+                // Only what is in view is rendered (ADR 0043): zoomed in on a
+                // large floor, a few dozen devices instead of a thousand.
+                onlyRenderVisibleElements
+                snapToGrid={true}
+                snapGrid={SNAP_GRID}
+                minZoom={minZoom}
+                maxZoom={FLOW_CANVAS_MAX_ZOOM}
+                panOnDrag={
+                  isMultiSelectMode ? RIGHT_MOUSE_PAN_BUTTON : panOnDrag
+                }
+                // The wheel zooms; arrow keys and Tab never reach the nodes, whose
+                // own keyboard moves were never saved (ADR 0030).
+                zoomOnScroll
+                panOnScroll={false}
+                disableKeyboardA11y
+                nodesFocusable={false}
+                selectionOnDrag={isMultiSelectMode}
+                selectionKeyCode={canEditDevices ? "Shift" : null}
+                multiSelectionKeyCode={null}
+                deleteKeyCode={null}
+                nodesDraggable={canEditDevices}
+                className={cn(isCursorDragging && "canvas-cursor-grabbing")}
+                // The app's own tokens colour the plan in both themes; React
+                // Flow's dark theme would paint its pane over them.
+                forceColorMode="light"
+                // Cables stay under the devices they meet, selected or not.
+                elevateEdgesOnSelect={false}
+                proOptions={PRO_OPTIONS}
+                ariaLabelConfig={ARIA_LABEL_CONFIG}
+              >
+                <FlowCanvasBackground />
+                <FloorOverlayLayer />
+                <OverlayGizmo />
 
-              <WallInteractionLayer
-                bridge={paneBridge}
-                floorWalls={floorWalls}
-              />
-              <MapLabelsLayer />
-              <CablePathLabels ends={cablePaths.ends} />
-              <DeviceNameTooltip />
-              <BlockedSpots spots={blockedSpots} />
-              <CableDraftLayer />
-            </ReactFlow>
+                <WallInteractionLayer
+                  bridge={paneBridge}
+                  floorWalls={floorWalls}
+                />
+                <MapLabelsLayer />
+                <CablePathLabels ends={cablePaths.ends} />
+                <DeviceNameTooltip />
+                <BlockedSpots spots={blockedSpots} />
+                <CableDraftLayer />
+              </ReactFlow>
+            </DetailedDevicesContext>
           </SeenSocketsContext>
         </ContextMenuTrigger>
         {contextTargetId ? (
@@ -476,6 +500,7 @@ export default function FlowCanvas() {
         ) : null}
       </ContextMenu>
 
+      <DeviceGlyphStyles />
       <CanvasZoomControls
         onZoomIn={zoomIn}
         onZoomOut={zoomOut}

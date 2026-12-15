@@ -1524,4 +1524,13 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         Name
       >;
     };
+    session: {
+      userOfSession: FunctionReference<
+        "query",
+        "internal",
+        { sessionId: string; userId: string },
+        any,
+        Name
+      >;
+    };
   };

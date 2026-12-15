@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import { create } from "zustand";
 import type { KeyboardEvent } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -17,13 +17,21 @@ const useMapFindState = create<{
   open: boolean;
   query: string;
   index: number;
+  /** A query typed before the site's devices arrived, not yet located. */
+  awaitsDevices: boolean;
   set: (
-    patch: Partial<{ open: boolean; query: string; index: number }>,
+    patch: Partial<{
+      open: boolean;
+      query: string;
+      index: number;
+      awaitsDevices: boolean;
+    }>,
   ) => void;
 }>((set) => ({
   open: false,
   query: "",
   index: 0,
+  awaitsDevices: false,
   set: (patch) => set(patch),
 }));
 
@@ -40,8 +48,8 @@ export function MapFind({
 }: {
   hasRightDrawerOpen: boolean;
 }) {
-  const { devices, locate } = useSiteDeviceLocator();
-  const { open, query, index, set } = useMapFindState();
+  const { open, query, index, awaitsDevices, set } = useMapFindState();
+  const { devices, locate } = useSiteDeviceLocator(open);
   const inputRef = useRef<HTMLInputElement>(null);
   // Back after a building loaded, the bar keeps the focus it had.
   useEffect(() => {
@@ -50,6 +58,20 @@ export function MapFind({
 
   const placed = (devices ?? []).filter((device) => device.location);
   const matches = rankDeviceMatches(placed, query, matchesDeviceName);
+
+  // The bar asks for the site's devices when it opens: what was typed
+  // before they arrived goes to its first match once they do, as typing
+  // does. Only then: the bar comes back with its query after a match in
+  // another building, and must not leave the match it is on.
+  const locateAwaited = useEffectEvent(() => {
+    set({ awaitsDevices: false });
+    const first = matches.at(0);
+    if (first) locate(first, { select: false });
+  });
+  const hasDevices = devices !== undefined;
+  useEffect(() => {
+    if (hasDevices && awaitsDevices) locateAwaited();
+  }, [hasDevices, awaitsDevices]);
 
   const goTo = (next: number) => {
     const device = matches.at(next);
@@ -71,7 +93,8 @@ export function MapFind({
 
   if (!open) return null;
 
-  const close = () => set({ open: false, query: "", index: 0 });
+  const close = () =>
+    set({ open: false, query: "", index: 0, awaitsDevices: false });
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter" && matches.length > 0) {
@@ -112,7 +135,7 @@ export function MapFind({
         value={query}
         onChange={(event) => {
           const next = event.target.value;
-          set({ query: next, index: 0 });
+          set({ query: next, index: 0, awaitsDevices: !hasDevices });
           const first = rankDeviceMatches(placed, next, matchesDeviceName).at(
             0,
           );
