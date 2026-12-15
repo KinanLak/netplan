@@ -201,10 +201,10 @@ stops every cycle on a server.
   socket, or while on no floor, is placed next to it through
   `applyMapOperation` with the client id `librenms`. A MAC no device carries
   is listed in the inventory, where an Éditeur turns it into an endpoint.
-  `recordSightings` writes the sightings in one transaction and returns what
-  they change for each device; the action settles that in pages
-  (`settleSightings`, ADR 0049), so a cycle's reads do not grow with one
-  lookup per MAC.
+  `recordSightings` writes the sightings in one transaction and stores what
+  they change for each device in `cycleSettlements`; the action settles it a
+  page at a time (`settleSightings`, ADR 0049), and the next cycle finishes
+  a page it did not reach.
 
 A LibreNMS step keeps each polled switch's result (`switches`: name, ok,
 notes) next to its message; the message alone stays readable on the site

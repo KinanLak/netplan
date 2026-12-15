@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { macSighting } from "./historyValidators";
 
 /** `IntegrationKind` from `src/sites/integrations.ts`. */
 export const integrationKind = v.union(
@@ -192,4 +193,36 @@ export const importedDevice = v.object({
   macs: v.array(v.string()),
   model: v.optional(v.string()),
   ip: v.optional(v.string()),
+});
+
+/**
+ * What a collection cycle's sightings change for one device, decided when
+ * they are recorded and settled later, a page at a time (ADR 0049).
+ */
+export const settleItem = v.object({
+  deviceId: v.string(),
+  /** The socket to place it next to, and the floor it was on then. */
+  moveTo: v.optional(
+    v.object({ socketId: v.string(), from: v.union(v.null(), v.string()) }),
+  ),
+  /** Where it was seen, for its history. */
+  located: v.optional(
+    v.object({ sighting: macSighting, unlessLast: v.boolean() }),
+  ),
+  /** Its new status, and the presence event that comes with it. */
+  status: v.optional(
+    v.object({
+      observation: v.union(
+        v.null(),
+        v.object({ status: v.union(v.literal("up"), v.literal("down")) }),
+        v.object({ status: v.literal("stale"), lastSeenAt: v.number() }),
+      ),
+      presence: v.optional(
+        v.object({
+          kind: v.union(v.literal("online"), v.literal("offline")),
+          lastSeenAt: v.optional(v.number()),
+        }),
+      ),
+    }),
+  ),
 });

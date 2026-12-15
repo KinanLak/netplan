@@ -1836,6 +1836,102 @@ describe("the LibreNMS step", () => {
     ).toBeNull();
   });
 
+  /**
+   * A floor with the socket on it, a cycle started, and its sightings of the
+   * pc at the socket recorded, as if its action stopped right after.
+   */
+  const recordedOnly = async () => {
+    const site = await siteWithLibreNMS();
+    const { admin, siteId } = site;
+    const buildingId = await admin.mutation(api.buildings.create, {
+      siteId,
+      objectId: "building:settle",
+      name: "Bâtiment",
+    });
+    const floorId = await admin.mutation(api.floors.create, {
+      objectId: "floor:settle",
+      buildingId,
+      name: "RDC",
+    });
+    await admin.run(async (ctx) => {
+      await setPlacement(ctx, "device:socket", {
+        floorId,
+        position: { x: 400, y: 400 },
+        size: { width: 40, height: 40 },
+      });
+    });
+    await admin.mutation(api.collection.refresh, { siteId });
+    const cycleId = await admin.run(
+      async (ctx) =>
+        (await ctx.db.query("siteCycles").first())?.running?.cycleId,
+    );
+    if (!cycleId) throw new Error("expected a running cycle");
+    const recorded = await admin.mutation(
+      internal.librenmsCycle.recordSightings,
+      {
+        siteId,
+        cycleId,
+        baseUrl: LIBRENMS,
+        readSwitches: [{ switchId: "device:sw", status: "up" }],
+        links: [],
+        presence: [],
+        sightings: [
+          {
+            mac: PC,
+            portId: "port:device:sw:interface:1",
+            switchId: "device:sw",
+            socketId: "device:socket",
+          },
+        ],
+        socketSightings: [{ mac: PC, socketId: "device:socket" }],
+        tables: [],
+      },
+    );
+    expect(recorded?.pending).toHaveLength(1);
+    return { ...site, floorId };
+  };
+  const pcPlacement = async (admin: TestClient) =>
+    await admin.run(async (ctx) => await placementRow(ctx, "device:pc"));
+  const pagesLeft = async (admin: TestClient) =>
+    await admin.run(
+      async (ctx) => (await ctx.db.query("cycleSettlements").collect()).length,
+    );
+
+  it("settles what a cycle recorded but did not settle with the next read", async () => {
+    const { admin, floorId } = await recordedOnly();
+    expect(await pcPlacement(admin)).toBeNull();
+    expect(await statusOf(admin, "device:pc")).toBeNull();
+
+    // The cycle's action reads the switch again, sees nothing new, and
+    // settles what was left: the pc goes next to its socket and online.
+    await admin.finishAllScheduledFunctions(() => {});
+    expect((await pcPlacement(admin))?.floorId).toBe(floorId);
+    expect(await statusOf(admin, "device:pc")).toBe("up");
+    expect(await pagesLeft(admin)).toBe(0);
+  });
+
+  it("leaves a device where a person put it after its sightings were recorded", async () => {
+    const { admin, floorId } = await recordedOnly();
+    setSystemTime(new Date(Date.now() + 1_000));
+    const put = { x: 1000, y: 1000 };
+    await admin.run(async (ctx) => {
+      await setPlacement(ctx, "device:pc", {
+        floorId,
+        position: put,
+        size: { width: 80, height: 80 },
+      });
+      const row = await ctx.db
+        .query("devicePositions")
+        .withIndex("by_device", (q) => q.eq("deviceId", "device:pc"))
+        .unique();
+      if (row) await ctx.db.patch(row._id, { updatedAt: Date.now() });
+    });
+
+    await admin.finishAllScheduledFunctions(() => {});
+    expect((await pcPlacement(admin))?.position).toEqual(put);
+    expect(await pagesLeft(admin)).toBe(0);
+  });
+
   it("records nothing once LibreNMS was removed during the read", async () => {
     const { admin, siteId } = await siteWithLibreNMS();
     await admin.mutation(api.collection.refresh, { siteId });

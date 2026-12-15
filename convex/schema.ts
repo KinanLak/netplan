@@ -27,6 +27,7 @@ import {
   pushRun,
   runningCycle,
   runningPush,
+  settleItem,
   switchRead,
   unmappedRole,
 } from "./siteValidators";
@@ -216,6 +217,18 @@ export default defineSchema({
     // What a port table shows was seen on a switch port or behind a socket.
     .index("by_site_switch_port", ["siteId", "switchId", "portId"])
     .index("by_site_socket", ["siteId", "socketId"]),
+
+  // A collection cycle's work left to settle, one page per row (ADR 0049):
+  // the cycle's sightings are recorded, and what they change for each device
+  // waits here until a transaction of its own applies it.
+  cycleSettlements: defineTable({
+    siteId: v.string(),
+    /** The LibreNMS the sightings were read from. */
+    baseUrl: v.string(),
+    /** When they were seen. */
+    at: v.number(),
+    items: v.array(settleItem),
+  }).index("by_site", ["siteId"]),
 
   // What the network observed of each pc and endpoint, kept 30 days (ADR
   // 0027): where it was first seen and seen again elsewhere, and when it went

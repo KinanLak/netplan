@@ -42,7 +42,7 @@ import { pause, SOURCE_RETRY } from "./lib/httpRetry";
 import { PROBE_RETRY, sourceGet } from "./lib/integrationProbe";
 import type { Source } from "./lib/integrationProbe";
 import { cableRowAt, portRowsOf, traceRows } from "./lib/ports";
-import type { switchResult } from "./siteValidators";
+import type { switchResult, settleItem } from "./siteValidators";
 import { fdbTable, portNameOffer } from "./siteValidators";
 import { DEFAULT_DEVICE_SIZES } from "../src/devices/deviceSizes";
 import { CANVAS_DEVICE_NEAREST_POSITION_MAX_RADIUS } from "../src/lib/constants";
@@ -573,33 +573,6 @@ export const offerPortNames = internalMutation({
   },
 });
 
-const observationValidator = v.union(
-  v.object({ status: upOrDown }),
-  v.object({ status: v.literal("stale"), lastSeenAt: v.number() }),
-);
-
-/** What a cycle's sightings change for one device, once they are recorded. */
-const settleItem = v.object({
-  deviceId: v.string(),
-  /** The socket to place it next to. */
-  moveTo: v.optional(v.string()),
-  /** Where it was seen, for its history. */
-  located: v.optional(
-    v.object({ sighting: macSighting, unlessLast: v.boolean() }),
-  ),
-  /** Its new status, and the presence event that comes with it. */
-  status: v.optional(
-    v.object({
-      observation: v.union(v.null(), observationValidator),
-      presence: v.optional(
-        v.object({
-          kind: v.union(v.literal("online"), v.literal("offline")),
-          lastSeenAt: v.optional(v.number()),
-        }),
-      ),
-    }),
-  ),
-});
 type SettleItem = Infer<typeof settleItem>;
 type Presence = NonNullable<NonNullable<SettleItem["status"]>["presence"]>;
 
@@ -650,14 +623,13 @@ export const recordSightings = internalMutation({
   returns: v.union(
     v.null(),
     v.object({
-      /** When the cycle saw what it recorded. */
-      at: v.number(),
       seen: v.number(),
-      online: v.number(),
-      offline: v.number(),
       unknown: v.number(),
-      /** What is left to settle for each device, for `settleSightings`. */
-      work: v.array(settleItem),
+      /**
+       * The pages of work left to settle, this cycle's and any an earlier
+       * one did not reach, oldest first, for `settleSightings`.
+       */
+      pending: v.array(v.id("cycleSettlements")),
       /** The snapshot slot the cycle took, for the action to write. */
       snapshot: v.optional(v.id("historySlots")),
     }),
@@ -835,9 +807,10 @@ export const recordSightings = internalMutation({
       }));
     }
 
-    // What each device's sightings change for it is settled by
-    // `settleSightings`, a page of devices at a time, so that a first cycle
-    // placing and locating thousands of devices fits the limits.
+    // What each device's sightings change for it waits in
+    // `cycleSettlements`, settled a page at a time by `settleSightings`, so
+    // that a first cycle placing and locating thousands of devices fits the
+    // limits, and a page the action never reached is settled by the next.
     const work = new Map<string, SettleItem>();
     const itemOf = (deviceId: string) => {
       const item = work.get(deviceId) ?? { deviceId };
@@ -845,7 +818,13 @@ export const recordSightings = internalMutation({
       return item;
     };
     for (const [deviceId, socketId] of moves) {
-      if (owners.has(deviceId)) itemOf(deviceId).moveTo = socketId;
+      const device = owners.get(deviceId);
+      if (device) {
+        itemOf(deviceId).moveTo = {
+          socketId,
+          from: device.placement?.floorId ?? null,
+        };
+      }
     }
     // The history follows the map: a device seen at a socket is located
     // where the cycle moved it, on the port it was seen at there, whatever
@@ -873,8 +852,6 @@ export const recordSightings = internalMutation({
       }
     }
 
-    let online = 0;
-    let offline = 0;
     for (const device of owners.values()) {
       // A device left with no MAC a fresh read saw has no status from the
       // network any more.
@@ -883,10 +860,8 @@ export const recordSightings = internalMutation({
       const status = observation?.status;
       let event: Presence | undefined;
       if (status === "up") {
-        online += 1;
         event = { kind: "online" };
       } else if (status === "down") {
-        offline += 1;
         const lastSeenAt = Math.max(
           ...device.macs.map((mac) => rowOf.get(mac)?.seenAt ?? 0),
         );
@@ -900,46 +875,73 @@ export const recordSightings = internalMutation({
         ...(event && { presence: event }),
       };
     }
+    const pending = (
+      await ctx.db
+        .query("cycleSettlements")
+        .withIndex("by_site", (q) => q.eq("siteId", siteId))
+        .collect()
+    ).map((page) => page._id);
+    for (const items of settlePages([...work.values()])) {
+      pending.push(
+        await ctx.db.insert("cycleSettlements", {
+          siteId,
+          baseUrl,
+          at: now,
+          items,
+        }),
+      );
+    }
     const snapshot =
       sightings.length > 0 ? await claimSlot(ctx, site, now) : null;
     return {
-      at: now,
       seen: sightingOf.size,
-      online,
-      offline,
       unknown,
-      work: [...work.values()],
+      pending,
       ...(snapshot && { snapshot }),
     };
   },
 });
 
 /**
- * Settles what a cycle's sightings changed for a page of devices: places
- * them next to the socket they were seen at, records where they were seen,
- * and sets their status. `null` once the cycle lost the site. The cycle's
- * action calls it page by page after `recordSightings`, which decided all of
- * it; each page is a transaction of its own, so a first cycle that places
- * and locates thousands of devices stays within a transaction's limits.
+ * Settles a page of what recorded sightings changed for their devices:
+ * places each next to the socket it was seen at, records where it was seen,
+ * and sets its status. `null` once the cycle lost the site. The page goes
+ * once settled; one recorded from a LibreNMS the site no longer reads goes
+ * unsettled. A decision a person or a source overtook since the sightings
+ * were recorded is left: a device placed or moved since stays where it is,
+ * and a device changed since keeps its status until the next cycle.
  */
 export const settleSightings = internalMutation({
   args: {
     siteId: v.string(),
     cycleId: v.string(),
     baseUrl: v.string(),
-    at: v.number(),
-    items: v.array(settleItem),
+    pageId: v.id("cycleSettlements"),
   },
-  returns: v.union(v.null(), v.object({ placed: v.number() })),
-  handler: async (ctx, { siteId, cycleId, baseUrl, at, items }) => {
+  returns: v.union(
+    v.null(),
+    v.object({ placed: v.number(), online: v.number(), offline: v.number() }),
+  ),
+  handler: async (ctx, { siteId, cycleId, baseUrl, pageId }) => {
     if (!(await heldCycle(ctx, siteId, cycleId, baseUrl))) return null;
+    const settled = { placed: 0, online: 0, offline: 0 };
+    const page = await ctx.db.get(pageId);
+    if (!page) return settled;
+    await ctx.db.delete(page._id);
+    if (page.baseUrl !== baseUrl) return settled;
+    const { at } = page;
     const placeOf = placeNamer(ctx);
-    let placed = 0;
-    for (const { deviceId, moveTo, located, status } of items) {
+    for (const { deviceId, moveTo, located, status } of page.items) {
       let device = await deviceOf(ctx, deviceId);
       if (!device) continue;
-      if (moveTo !== undefined && (await placeNextTo(ctx, device, moveTo))) {
-        placed += 1;
+      const unchanged = device.updatedAt <= at;
+      if (
+        moveTo &&
+        (device.placement?.floorId ?? null) === moveTo.from &&
+        ((await positionOf(ctx, deviceId))?.updatedAt ?? 0) <= at &&
+        (await placeNextTo(ctx, device, moveTo.socketId))
+      ) {
+        settled.placed += 1;
         device = (await deviceOf(ctx, deviceId)) ?? device;
       }
       if (located) {
@@ -947,23 +949,16 @@ export const settleSightings = internalMutation({
           unlessLast: located.unlessLast,
         });
       }
-      if (status) {
-        const next = status.observation ?? undefined;
-        if (carries(device.metadata, next)) continue;
-        await setStatus(ctx, device, next);
-        const { presence } = status;
-        if (presence) {
-          await recordPresence(
-            ctx,
-            device,
-            presence.kind,
-            at,
-            presence.lastSeenAt,
-          );
-        }
-      }
+      if (!status || !unchanged) continue;
+      const next = status.observation ?? undefined;
+      if (carries(device.metadata, next)) continue;
+      await setStatus(ctx, device, next);
+      const { presence } = status;
+      if (!presence) continue;
+      settled[presence.kind === "online" ? "online" : "offline"] += 1;
+      await recordPresence(ctx, device, presence.kind, at, presence.lastSeenAt);
     }
-    return { placed };
+    return settled;
   },
 });
 
@@ -997,7 +992,7 @@ const SETTLE_BUDGET = 400;
 const weightOf = (item: SettleItem) => (item.moveTo === undefined ? 1 : 20);
 
 /** The cycle's work, in pages `settleSightings` takes one at a time. */
-export const settlePages = (work: ReadonlyArray<SettleItem>) => {
+const settlePages = (work: ReadonlyArray<SettleItem>) => {
   const pages: Array<Array<SettleItem>> = [];
   let page: Array<SettleItem> = [];
   let weight = 0;
@@ -1034,6 +1029,7 @@ export const releaseLibreNMS = async (ctx: MutationCtx, siteId: string) => {
     }
     await ctx.db.delete(row._id);
   }
+  await deleteSettlements(ctx, siteId);
   const cycle = await cycleOf(ctx, siteId);
   if (!cycle) return;
   if (cycle.portNameOffers) {
@@ -1056,6 +1052,17 @@ export const releaseLibreNMS = async (ctx: MutationCtx, siteId: string) => {
 export const deleteSightings = async (ctx: MutationCtx, siteId: string) => {
   for (const row of await sightingRowsOf(ctx, siteId)) {
     await ctx.db.delete(row._id);
+  }
+  await deleteSettlements(ctx, siteId);
+};
+
+/** Drops the work a site's sightings left to settle. */
+const deleteSettlements = async (ctx: MutationCtx, siteId: string) => {
+  for (const page of await ctx.db
+    .query("cycleSettlements")
+    .withIndex("by_site", (q) => q.eq("siteId", siteId))
+    .collect()) {
+    await ctx.db.delete(page._id);
   }
 };
 
@@ -1277,17 +1284,18 @@ export const collectFromLibreNMS = async (
     readCount += 1;
   }
 
-  await ctx.runMutation(internal.librenmsCycle.offerPortNames, {
-    siteId,
-    cycleId,
-    baseUrl: connection.baseUrl,
-    readSwitchIds: readSwitches.map(({ switchId }) => switchId),
-    offers,
-  });
+  await paced(() =>
+    ctx.runMutation(internal.librenmsCycle.offerPortNames, {
+      siteId,
+      cycleId,
+      baseUrl: connection.baseUrl,
+      readSwitchIds: readSwitches.map(({ switchId }) => switchId),
+      offers,
+    }),
+  );
   const sightings = edgeSightings(fdb, matched, ports);
-  const recorded = await ctx.runMutation(
-    internal.librenmsCycle.recordSightings,
-    {
+  const recorded = await paced(() =>
+    ctx.runMutation(internal.librenmsCycle.recordSightings, {
       siteId,
       cycleId,
       baseUrl: connection.baseUrl,
@@ -1297,25 +1305,10 @@ export const collectFromLibreNMS = async (
       sightings,
       socketSightings: socketSightings(fdb, matched, ports),
       tables,
-    },
+    }),
   );
   if (!recorded) return { ok: true, message: "" };
-  const { snapshot, work, at, ...seen } = recorded;
-  let placed = 0;
-  for (const items of settlePages(work)) {
-    const settled = await paced(() =>
-      ctx.runMutation(internal.librenmsCycle.settleSightings, {
-        siteId,
-        cycleId,
-        baseUrl: connection.baseUrl,
-        at,
-        items,
-      }),
-    );
-    if (!settled) return { ok: true, message: "" };
-    placed += settled.placed;
-  }
-  const counts = { ...seen, placed };
+  const { snapshot, pending, ...seen } = recorded;
   if (snapshot) {
     // From what this cycle read, so a later cycle cannot mix into it.
     for (let start = 0; start < sightings.length; start += SNAPSHOT_PAGE) {
@@ -1328,6 +1321,21 @@ export const collectFromLibreNMS = async (
         }),
       );
     }
+  }
+  const counts = { ...seen, placed: 0, online: 0, offline: 0 };
+  for (const pageId of pending) {
+    const settled = await paced(() =>
+      ctx.runMutation(internal.librenmsCycle.settleSightings, {
+        siteId,
+        cycleId,
+        baseUrl: connection.baseUrl,
+        pageId,
+      }),
+    );
+    if (!settled) return { ok: true, message: "" };
+    counts.placed += settled.placed;
+    counts.online += settled.online;
+    counts.offline += settled.offline;
   }
   if (plan.devices.length === 0) {
     return { ok: true, message: "Aucun switch associé." };

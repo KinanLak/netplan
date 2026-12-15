@@ -53,11 +53,11 @@ const placeNamer = (ctx: QueryCtx) => {
   };
 };
 
-const placeOf = async (ctx: QueryCtx, row: Doc<"macSightings">) =>
-  await placeNamer(ctx)(row);
-
-const lastSeenOf = async (ctx: QueryCtx, row: Doc<"macSightings">) => {
-  const place = await placeOf(ctx, row);
+const lastSeenOf = async (
+  nameOf: ReturnType<typeof placeNamer>,
+  row: Doc<"macSightings">,
+) => {
+  const place = await nameOf(row);
   return {
     at: row.seenAt,
     switchName: place.switchName,
@@ -233,7 +233,9 @@ export const ignore = editorMutation({
         ignoredBy: ctx.user.id,
         ignoredByName: ctx.user.name,
         ignoredAt,
-        ...(sighting && { lastSeen: await lastSeenOf(ctx, sighting) }),
+        ...(sighting && {
+          lastSeen: await lastSeenOf(placeNamer(ctx), sighting),
+        }),
       });
     }
     return null;
@@ -274,13 +276,15 @@ export const listIgnored = editorQuery({
   ),
   handler: async (ctx, { siteId }) => {
     const ignored = [];
+    const carried = await macCarriersOf(ctx, siteId);
+    const nameOf = placeNamer(ctx);
     for (const row of await ignoredRowsOf(ctx, siteId)) {
       // A device that gained the MAC takes it out of both lists.
-      if (await ownerOf(ctx, siteId, row.mac)) continue;
+      if (carried.has(row.mac)) continue;
       // Still seen: where it is now; gone: where it was when ignored.
       const sighting = await sightingOf(ctx, siteId, row.mac);
       const lastSeen = sighting
-        ? await lastSeenOf(ctx, sighting)
+        ? await lastSeenOf(nameOf, sighting)
         : row.lastSeen;
       ignored.push({
         mac: row.mac,
