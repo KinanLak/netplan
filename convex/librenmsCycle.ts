@@ -11,7 +11,8 @@ import { internalMutation, internalQuery } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
 import { cycleOf } from "./lib/cycles";
-import { placedDevicesOn, positionOf } from "./lib/devicePositions";
+import { positionOf } from "./lib/devicePositions";
+import { wallsAround } from "./lib/mapRegion";
 import {
   claimSlot,
   placeNamer,
@@ -30,7 +31,12 @@ import {
 } from "./lib/statuses";
 import type { Observation } from "./lib/statuses";
 import { toPublicDevice } from "./mapDocument";
-import { applyMapOperation, getWallCollisionRect } from "./mapOperations";
+import {
+  applyMapOperation,
+  getWallCollisionRect,
+  loadPositionsAround,
+  revisionRowOf,
+} from "./mapOperations";
 import type { OperationInput } from "./mapOperations";
 import { pause, SOURCE_RETRY } from "./lib/httpRetry";
 import { PROBE_RETRY, sourceGet } from "./lib/integrationProbe";
@@ -39,6 +45,7 @@ import { cableRowAt, portRowsOf, traceRows } from "./lib/ports";
 import type { switchResult } from "./siteValidators";
 import { fdbTable, portNameOffer } from "./siteValidators";
 import { DEFAULT_DEVICE_SIZES } from "../src/devices/deviceSizes";
+import { CANVAS_DEVICE_NEAREST_POSITION_MAX_RADIUS } from "../src/lib/constants";
 import { EMPTY_LIBRENMS_SETTINGS, polledSwitches } from "../src/sites/librenms";
 import { spotNextToSocket } from "../src/sites/socketPlacement";
 import {
@@ -99,17 +106,39 @@ export const ownerOf = async (ctx: QueryCtx, siteId: string, mac: string) => {
   return row ? await deviceOf(ctx, row.deviceId) : null;
 };
 
-/** Whether a device of the site carries one of these MACs. */
-const someOwned = async (
-  ctx: QueryCtx,
-  siteId: string,
-  macs: ReadonlyArray<string>,
-) => {
-  for (const mac of macs) {
-    if (await ownerOf(ctx, siteId, mac)) return true;
-  }
-  return false;
-};
+/**
+ * Which device carries each MAC of the site, read as one range: a cycle
+ * looks up every MAC it saw, and one lookup each would pass the
+ * transaction's limit of 4,096 reads on a site of a few thousand pcs.
+ */
+export const macCarriersOf = async (ctx: QueryCtx, siteId: string) =>
+  new Map(
+    (
+      await ctx.db
+        .query("deviceMacs")
+        .withIndex("by_site_mac", (q) => q.eq("siteId", siteId))
+        .collect()
+    ).map((row) => [row.mac, row.deviceId]),
+  );
+
+/** The site's devices whose status the network gives, by id. */
+export const presentDevicesOf = async (ctx: QueryCtx, siteId: string) =>
+  new Map(
+    (
+      await Promise.all(
+        [...PRESENT_TYPES].map((type) =>
+          ctx.db
+            .query("devices")
+            .withIndex("by_site_type", (q) =>
+              q.eq("siteId", siteId).eq("type", type),
+            )
+            .collect(),
+        ),
+      )
+    )
+      .flat()
+      .map((device) => [device.objectId, device]),
+  );
 
 const sightingRowsOf = async (ctx: QueryCtx, siteId: string) =>
   await ctx.db
@@ -273,6 +302,18 @@ const setPortFacts = async (
   }
 };
 
+/** The switches whose last read has grown too old and still vouches. */
+export const staleReadsOf = (
+  site: Doc<"sites">,
+  cycle: Doc<"siteCycles">,
+  now: number,
+) =>
+  new Set(
+    (cycle.switchReads ?? [])
+      .filter((read) => !read.expired && now - read.readAt > staleAfterOf(site))
+      .map((read) => read.switchId),
+  );
+
 /**
  * Removes what rests on a switch read that has grown too old (ADR 0025): the
  * switch's status and its ports' facts, and the status of devices last seen
@@ -287,11 +328,7 @@ export const expireStaleReads = async (
 ) => {
   const reads = cycle.switchReads ?? [];
   const staleAfter = staleAfterOf(site);
-  const stale = new Set(
-    reads
-      .filter((read) => !read.expired && now - read.readAt > staleAfter)
-      .map((read) => read.switchId),
-  );
+  const stale = staleReadsOf(site, cycle, now);
   if (stale.size === 0) return;
   const next = reads.map((read): SwitchRead =>
     stale.has(read.switchId) ? { ...read, expired: true } : read,
@@ -323,19 +360,20 @@ export const expireStaleReads = async (
   }
   const rows = await sightingRowsOf(ctx, site.objectId);
   const rowOf = new Map(rows.map((row) => [row.mac, row]));
+  const carrierOf = await macCarriersOf(ctx, site.objectId);
+  const present = await presentDevicesOf(ctx, site.objectId);
   const settled = new Set<string>();
   for (const row of rows) {
     if (!stale.has(row.switchId)) continue;
     // The device carrying the MAC now, which no cycle may have recorded yet,
-    // and the one the last cycle saw with it.
-    const owners = [
-      await ownerOf(ctx, site.objectId, row.mac),
-      row.ownerId === undefined ? null : await deviceOf(ctx, row.ownerId),
-    ];
+    // and the one the last cycle saw with it. Only those the network gives a
+    // status to have one to settle.
+    const owners = [carrierOf.get(row.mac), row.ownerId].map((id) =>
+      id === undefined ? undefined : present.get(id),
+    );
     for (const owner of owners) {
       if (!owner || settled.has(owner.objectId)) continue;
       settled.add(owner.objectId);
-      if (!PRESENT_TYPES.has(owner.type)) continue;
       await setStatus(
         ctx,
         owner,
@@ -364,14 +402,27 @@ export const placeNextTo = async (
   const size =
     (await positionOf(ctx, device.objectId))?.size ??
     DEFAULT_DEVICE_SIZES[device.type];
-  const others = (await placedDevicesOn(ctx, floorId)).flatMap(
-    ({ device: other, position }) =>
-      other.objectId === device.objectId ? [] : [position],
+  // The search stays within its radius of the socket, so it reads only that
+  // far around it, as a map operation does (ADR 0047): a first cycle places
+  // hundreds of devices, and each read of the whole floor would add up past
+  // the transaction's limits.
+  const reach =
+    CANVAS_DEVICE_NEAREST_POSITION_MAX_RADIUS +
+    Math.max(size.width, size.height);
+  const region = {
+    x: socket.position.x - reach,
+    y: socket.position.y - reach,
+    width: socket.size.width + 2 * reach,
+    height: socket.size.height + 2 * reach,
+  };
+  const { positions } = await loadPositionsAround(
+    ctx,
+    floorId,
+    region,
+    (await revisionRowOf(ctx, floorId))?.deviceExtent,
   );
-  const walls = await ctx.db
-    .query("walls")
-    .withIndex("by_floor", (q) => q.eq("floorId", floorId))
-    .collect();
+  const others = positions.filter((row) => row.deviceId !== device.objectId);
+  const walls = await wallsAround(ctx, floorId, region);
   const spot = spotNextToSocket({
     floorId: floorId as FloorId,
     socket,
@@ -522,6 +573,36 @@ export const offerPortNames = internalMutation({
   },
 });
 
+const observationValidator = v.union(
+  v.object({ status: upOrDown }),
+  v.object({ status: v.literal("stale"), lastSeenAt: v.number() }),
+);
+
+/** What a cycle's sightings change for one device, once they are recorded. */
+const settleItem = v.object({
+  deviceId: v.string(),
+  /** The socket to place it next to. */
+  moveTo: v.optional(v.string()),
+  /** Where it was seen, for its history. */
+  located: v.optional(
+    v.object({ sighting: macSighting, unlessLast: v.boolean() }),
+  ),
+  /** Its new status, and the presence event that comes with it. */
+  status: v.optional(
+    v.object({
+      observation: v.union(v.null(), observationValidator),
+      presence: v.optional(
+        v.object({
+          kind: v.union(v.literal("online"), v.literal("offline")),
+          lastSeenAt: v.optional(v.number()),
+        }),
+      ),
+    }),
+  ),
+});
+type SettleItem = Infer<typeof settleItem>;
+type Presence = NonNullable<NonNullable<SettleItem["status"]>["presence"]>;
+
 /**
  * Records a cycle's sightings. A MAC not seen counts a miss when its switch
  * was read, so a LibreNMS that fails does not take devices offline, and a
@@ -569,11 +650,14 @@ export const recordSightings = internalMutation({
   returns: v.union(
     v.null(),
     v.object({
+      /** When the cycle saw what it recorded. */
+      at: v.number(),
       seen: v.number(),
       online: v.number(),
       offline: v.number(),
-      placed: v.number(),
       unknown: v.number(),
+      /** What is left to settle for each device, for `settleSightings`. */
+      work: v.array(settleItem),
       /** The snapshot slot the cycle took, for the action to write. */
       snapshot: v.optional(v.id("historySlots")),
     }),
@@ -653,14 +737,16 @@ export const recordSightings = internalMutation({
         : { misses: missed, switchId, seenAt };
     };
 
+    const carrierOf = await macCarriersOf(ctx, siteId);
+    const present = await presentDevicesOf(ctx, siteId);
+    // The devices whose status the cycle settles: those the network gives
+    // one, carrying a MAC it saw or dropped.
     const owners = new Map<string, Doc<"devices">>();
     const dropped = new Set<string>();
     const presentOwners = new Map<string, { id: string; placed: boolean }>();
-    const ownerOfMac = new Map<string, Doc<"devices"> | null>();
     for (const mac of misses.keys()) {
-      const owner = await ownerOf(ctx, siteId, mac);
-      ownerOfMac.set(mac, owner);
-      if (owner && sightingOf.has(mac) && PRESENT_TYPES.has(owner.type)) {
+      const owner = present.get(carrierOf.get(mac) ?? "");
+      if (owner && sightingOf.has(mac)) {
         presentOwners.set(mac, {
           id: owner.objectId,
           placed: owner.placement !== undefined,
@@ -675,15 +761,16 @@ export const recordSightings = internalMutation({
     const ignored = await ignoredMacsOf(ctx, siteId);
     let unknown = 0;
     for (const [mac, missed] of misses) {
-      const owner = ownerOfMac.get(mac) ?? null;
+      const ownerId = carrierOf.get(mac);
+      const owner = ownerId === undefined ? undefined : present.get(ownerId);
       const row = rowOf.get(mac);
       const seen = sightingOf.get(mac);
       if (owner) owners.set(owner.objectId, owner);
-      else if (seen && !ignored.has(mac)) unknown += 1;
-      if (row?.ownerId !== undefined && row.ownerId !== owner?.objectId) {
+      else if (ownerId === undefined && seen && !ignored.has(mac)) unknown += 1;
+      if (row?.ownerId !== undefined && row.ownerId !== ownerId) {
         dropped.add(row.ownerId);
       }
-      if (!owner && missed >= MISSES_OFFLINE) {
+      if (ownerId === undefined && missed >= MISSES_OFFLINE) {
         if (row) await ctx.db.delete(row._id);
         continue;
       }
@@ -701,7 +788,7 @@ export const recordSightings = internalMutation({
       }
       const fields = {
         misses: missed,
-        ownerId: owner?.objectId,
+        ownerId,
         ...(seen && {
           switchId: seen.switchId,
           portId: seen.portId,
@@ -721,26 +808,23 @@ export const recordSightings = internalMutation({
         });
       } else if (
         row &&
-        (seen || row.misses !== missed || row.ownerId !== owner?.objectId)
+        (seen || row.misses !== missed || row.ownerId !== ownerId)
       ) {
         await ctx.db.patch(row._id, fields);
       }
     }
     for (const deviceId of dropped) {
-      const device = owners.has(deviceId)
-        ? null
-        : await deviceOf(ctx, deviceId);
+      const device = present.get(deviceId);
       if (device) owners.set(deviceId, device);
     }
 
     const seenPorts = new Set<string>();
     for (const { portId, macs, deviceId } of presence) {
-      const device =
-        deviceId === undefined ? null : await deviceOf(ctx, deviceId);
-      const seen =
+      const seen = macs.some((mac) =>
         deviceId === undefined
-          ? await someOwned(ctx, siteId, macs)
-          : device !== null && macs.some((mac) => device.macs.includes(mac));
+          ? carrierOf.has(mac)
+          : carrierOf.get(mac) === deviceId,
+      );
       if (seen) seenPorts.add(portId);
     }
     const linkOf = new Map(links.map(({ portId, link }) => [portId, link]));
@@ -751,29 +835,26 @@ export const recordSightings = internalMutation({
       }));
     }
 
-    let placed = 0;
+    // What each device's sightings change for it is settled by
+    // `settleSightings`, a page of devices at a time, so that a first cycle
+    // placing and locating thousands of devices fits the limits.
+    const work = new Map<string, SettleItem>();
+    const itemOf = (deviceId: string) => {
+      const item = work.get(deviceId) ?? { deviceId };
+      work.set(deviceId, item);
+      return item;
+    };
     for (const [deviceId, socketId] of moves) {
-      const device = owners.get(deviceId);
-      if (device && (await placeNextTo(ctx, device, socketId))) placed += 1;
+      if (owners.has(deviceId)) itemOf(deviceId).moveTo = socketId;
     }
     // The history follows the map: a device seen at a socket is located
     // where the cycle moved it, on the port it was seen at there, whatever
     // port its rows last saw; one kept or held is not located at all.
-    const placeOf = placeNamer(ctx);
-    const locatedAt = new Map<string, (typeof sightings)[number]>();
     for (const one of sightings) {
       const id = presentOwners.get(one.mac)?.id;
-      if (id === undefined || locatedAt.has(id)) continue;
+      if (id === undefined || work.get(id)?.located) continue;
       if (one.socketId !== undefined && moves.get(id) === one.socketId) {
-        locatedAt.set(id, one);
-      }
-    }
-    for (const [deviceId, seen] of locatedAt) {
-      const device = owners.get(deviceId);
-      if (device) {
-        await recordLocated(ctx, device, await placeOf(seen), now, {
-          unlessLast: true,
-        });
+        itemOf(id).located = { sighting: one, unlessLast: true };
       }
     }
     const located = sightings.filter(({ mac }) => {
@@ -787,53 +868,151 @@ export const recordSightings = internalMutation({
       presentOwners,
       rows,
     )) {
-      const device = owners.get(deviceId);
-      if (device) {
-        await recordLocated(ctx, device, await placeOf(seen), now, {
-          unlessLast: first,
-        });
+      if (owners.has(deviceId)) {
+        itemOf(deviceId).located = { sighting: seen, unlessLast: first };
       }
     }
 
     let online = 0;
     let offline = 0;
     for (const device of owners.values()) {
-      if (!PRESENT_TYPES.has(device.type)) continue;
       // A device left with no MAC a fresh read saw has no status from the
       // network any more.
       const observation = statusFrom(device.macs, seenOn, fresh);
       if (carries(device.metadata, observation)) continue;
-      await setStatus(ctx, device, observation);
       const status = observation?.status;
+      let event: Presence | undefined;
       if (status === "up") {
         online += 1;
-        await recordPresence(ctx, device, "online", now);
+        event = { kind: "online" };
       } else if (status === "down") {
         offline += 1;
         const lastSeenAt = Math.max(
           ...device.macs.map((mac) => rowOf.get(mac)?.seenAt ?? 0),
         );
-        await recordPresence(
-          ctx,
-          device,
-          "offline",
-          now,
-          lastSeenAt > 0 ? lastSeenAt : undefined,
-        );
+        event = {
+          kind: "offline",
+          ...(lastSeenAt > 0 && { lastSeenAt }),
+        };
       }
+      itemOf(device.objectId).status = {
+        observation: observation ?? null,
+        ...(event && { presence: event }),
+      };
     }
     const snapshot =
       sightings.length > 0 ? await claimSlot(ctx, site, now) : null;
     return {
+      at: now,
       seen: sightingOf.size,
       online,
       offline,
-      placed,
       unknown,
+      work: [...work.values()],
       ...(snapshot && { snapshot }),
     };
   },
 });
+
+/**
+ * Settles what a cycle's sightings changed for a page of devices: places
+ * them next to the socket they were seen at, records where they were seen,
+ * and sets their status. `null` once the cycle lost the site. The cycle's
+ * action calls it page by page after `recordSightings`, which decided all of
+ * it; each page is a transaction of its own, so a first cycle that places
+ * and locates thousands of devices stays within a transaction's limits.
+ */
+export const settleSightings = internalMutation({
+  args: {
+    siteId: v.string(),
+    cycleId: v.string(),
+    baseUrl: v.string(),
+    at: v.number(),
+    items: v.array(settleItem),
+  },
+  returns: v.union(v.null(), v.object({ placed: v.number() })),
+  handler: async (ctx, { siteId, cycleId, baseUrl, at, items }) => {
+    if (!(await heldCycle(ctx, siteId, cycleId, baseUrl))) return null;
+    const placeOf = placeNamer(ctx);
+    let placed = 0;
+    for (const { deviceId, moveTo, located, status } of items) {
+      let device = await deviceOf(ctx, deviceId);
+      if (!device) continue;
+      if (moveTo !== undefined && (await placeNextTo(ctx, device, moveTo))) {
+        placed += 1;
+        device = (await deviceOf(ctx, deviceId)) ?? device;
+      }
+      if (located) {
+        await recordLocated(ctx, device, await placeOf(located.sighting), at, {
+          unlessLast: located.unlessLast,
+        });
+      }
+      if (status) {
+        const next = status.observation ?? undefined;
+        if (carries(device.metadata, next)) continue;
+        await setStatus(ctx, device, next);
+        const { presence } = status;
+        if (presence) {
+          await recordPresence(
+            ctx,
+            device,
+            presence.kind,
+            at,
+            presence.lastSeenAt,
+          );
+        }
+      }
+    }
+    return { placed };
+  },
+});
+
+/**
+ * Runs one of a cycle's follow-up writes, waiting for the deployment when it
+ * refuses more writes this second: a self-hosted backend takes 4 MiB a
+ * second, which a first cycle on a large site writes in pages back to back.
+ */
+export const paced = async <T>(
+  write: () => Promise<T>,
+  wait = pause,
+): Promise<T> => {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await write();
+    } catch (error) {
+      if (
+        attempt >= WRITE_ATTEMPTS ||
+        !String(error).includes("TooManyWrites")
+      ) {
+        throw error;
+      }
+      await wait(attempt * 1_000);
+    }
+  }
+};
+const WRITE_ATTEMPTS = 6;
+
+/** A page's weight: a placement reads around its socket and plans a move. */
+const SETTLE_BUDGET = 400;
+const weightOf = (item: SettleItem) => (item.moveTo === undefined ? 1 : 20);
+
+/** The cycle's work, in pages `settleSightings` takes one at a time. */
+export const settlePages = (work: ReadonlyArray<SettleItem>) => {
+  const pages: Array<Array<SettleItem>> = [];
+  let page: Array<SettleItem> = [];
+  let weight = 0;
+  for (const item of work) {
+    if (page.length > 0 && weight + weightOf(item) > SETTLE_BUDGET) {
+      pages.push(page);
+      page = [];
+      weight = 0;
+    }
+    page.push(item);
+    weight += weightOf(item);
+  }
+  if (page.length > 0) pages.push(page);
+  return pages;
+};
 
 /**
  * Forgets where the network saw the site's MAC addresses, and the statuses
@@ -842,17 +1021,16 @@ export const recordSightings = internalMutation({
  */
 export const releaseLibreNMS = async (ctx: MutationCtx, siteId: string) => {
   const settled = new Set<string>();
+  const carrierOf = await macCarriersOf(ctx, siteId);
+  const present = await presentDevicesOf(ctx, siteId);
   for (const row of await sightingRowsOf(ctx, siteId)) {
-    const owners = [
-      await ownerOf(ctx, siteId, row.mac),
-      row.ownerId === undefined ? null : await deviceOf(ctx, row.ownerId),
-    ];
+    const owners = [carrierOf.get(row.mac), row.ownerId].map((id) =>
+      id === undefined ? undefined : present.get(id),
+    );
     for (const owner of owners) {
       if (!owner || settled.has(owner.objectId)) continue;
       settled.add(owner.objectId);
-      if (PRESENT_TYPES.has(owner.type) && owner.metadata.status) {
-        await setStatus(ctx, owner, undefined);
-      }
+      if (owner.metadata.status) await setStatus(ctx, owner, undefined);
     }
     await ctx.db.delete(row._id);
   }
@@ -1122,16 +1300,33 @@ export const collectFromLibreNMS = async (
     },
   );
   if (!recorded) return { ok: true, message: "" };
-  const { snapshot, ...counts } = recorded;
+  const { snapshot, work, at, ...seen } = recorded;
+  let placed = 0;
+  for (const items of settlePages(work)) {
+    const settled = await paced(() =>
+      ctx.runMutation(internal.librenmsCycle.settleSightings, {
+        siteId,
+        cycleId,
+        baseUrl: connection.baseUrl,
+        at,
+        items,
+      }),
+    );
+    if (!settled) return { ok: true, message: "" };
+    placed += settled.placed;
+  }
+  const counts = { ...seen, placed };
   if (snapshot) {
     // From what this cycle read, so a later cycle cannot mix into it.
     for (let start = 0; start < sightings.length; start += SNAPSHOT_PAGE) {
       const end = start + SNAPSHOT_PAGE;
-      await ctx.runMutation(internal.history.captureSlot, {
-        slotId: snapshot,
-        sightings: sightings.slice(start, end),
-        ...(end >= sightings.length && { total: sightings.length }),
-      });
+      await paced(() =>
+        ctx.runMutation(internal.history.captureSlot, {
+          slotId: snapshot,
+          sightings: sightings.slice(start, end),
+          ...(end >= sightings.length && { total: sightings.length }),
+        }),
+      );
     }
   }
   if (plan.devices.length === 0) {

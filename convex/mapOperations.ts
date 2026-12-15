@@ -728,7 +728,7 @@ const largestOf = (sizes: Iterable<Extent>, from?: Extent): Extent => {
  * The positions around a floor's region. A floor whose largest device is
  * not known yet is read whole once, which tells it.
  */
-const loadPositionsAround = async (
+export const loadPositionsAround = async (
   ctx: MutationCtx,
   floorId: string,
   region: Rect | null,
@@ -1844,7 +1844,7 @@ const planOperation = (
   }
 };
 
-const revisionRowOf = (ctx: MutationCtx, floorId: string) =>
+export const revisionRowOf = (ctx: MutationCtx, floorId: string) =>
   ctx.db
     .query("documentRevisions")
     .withIndex("by_floor", (q) => q.eq("floorId", floorId))

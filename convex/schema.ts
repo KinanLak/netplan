@@ -140,6 +140,8 @@ export default defineSchema({
   })
     .index("by_object_id", ["objectId"])
     .index("by_site", ["siteId"])
+    // The cycle reads a site's pcs and endpoints, not its sockets and switches.
+    .index("by_site_type", ["siteId", "type"])
     .index("by_floor", ["placement.floorId"])
     .index("by_site_source", [
       "siteId",

@@ -15,7 +15,7 @@ import {
 } from "./_test/auth.setup";
 import { stubFetch } from "./_test/fetch";
 import { recordArrival } from "./history";
-import { MISSING_NOTE } from "./librenmsCycle";
+import { MISSING_NOTE, paced } from "./librenmsCycle";
 import type { TestClient } from "./_test/auth.setup";
 import { placementOf as placementRow, setPlacement } from "./_test/placement";
 
@@ -1362,6 +1362,77 @@ describe("the LibreNMS step", () => {
     ]);
   });
 
+  it("places and brings online every device a first cycle sees, over as many transactions as it takes", async () => {
+    const { admin, siteId } = await siteWithLibreNMS();
+    const buildingId = await admin.mutation(api.buildings.create, {
+      siteId,
+      objectId: "building:many",
+      name: "Bâtiment",
+    });
+    const floorId = await admin.mutation(api.floors.create, {
+      objectId: "floor:many",
+      buildingId,
+      name: "RDC",
+    });
+    await admin.mutation(api.devices.create, {
+      siteId,
+      deviceId: "device:socket-2",
+      type: "wall-port",
+      identity: { name: "socket-2", macs: [] },
+      cables: [
+        {
+          id: "cable:desk-2",
+          a: { deviceId: "device:sw", portId: "port:device:sw:interface:2" },
+          b: {
+            deviceId: "device:socket-2",
+            portId: "port:device:socket-2:front:1",
+          },
+        },
+      ],
+    });
+    await admin.run(async (ctx) => {
+      for (const [deviceId, x] of [
+        ["device:socket", 400],
+        ["device:socket-2", 1400],
+      ] as const) {
+        await setPlacement(ctx, deviceId, {
+          floorId,
+          position: { x, y: 400 },
+          size: { width: 40, height: 40 },
+        });
+      }
+    });
+    // More placements than one transaction takes (`settlePages`), half at
+    // each socket so that each has room around it.
+    const count = 24;
+    const pcs = Array.from({ length: count }, (_, i) => ({
+      id: `device:desk-${i}`,
+      mac: `00:aa:bb:cc:00:${String(i).padStart(2, "0")}`,
+    }));
+    for (const { id, mac } of pcs) {
+      await admin.mutation(api.devices.create, {
+        siteId,
+        deviceId: id,
+        type: "pc",
+        identity: { name: id.replace("device:", ""), macs: [mac] },
+      });
+    }
+    librenms.state.fdb = pcs.map(({ mac }, i) => ({
+      port_id: i % 2 === 0 ? 101 : 102,
+      mac_address: mac.replaceAll(":", ""),
+    }));
+
+    expect((await cycle(admin, siteId)).message).toContain(
+      `${count} MAC vues (${count} passés en ligne, ${count} placés près de leur prise).`,
+    );
+    for (const { id } of pcs) {
+      expect(await statusOf(admin, id)).toBe("up");
+      expect(
+        (await admin.run(async (ctx) => await placementRow(ctx, id)))?.floorId,
+      ).toBe(floorId);
+    }
+  });
+
   it("holds a device seen at two new sockets about as recent, until a cycle tells", async () => {
     const { admin, siteId } = await siteWithLibreNMS();
     const buildingId = await admin.mutation(api.buildings.create, {
@@ -1796,5 +1867,31 @@ describe("the LibreNMS step", () => {
     expect(await sightings(admin)).toEqual([]);
     expect(await statusOf(admin, "device:pc")).toBeNull();
     expect(await statusOf(admin, "device:sw")).toBeNull();
+  });
+});
+
+describe("paced", () => {
+  it("waits and writes again while the deployment refuses writes for their rate, and only then", async () => {
+    const waits: Array<number> = [];
+    const wait = (ms: number) => {
+      waits.push(ms);
+      return Promise.resolve();
+    };
+    let calls = 0;
+    const written = await paced(() => {
+      calls += 1;
+      return calls < 3
+        ? Promise.reject(
+            new Error('{"code":"TooManyWrites","message":"Too many writes"}'),
+          )
+        : Promise.resolve("written");
+    }, wait);
+    expect(written).toBe("written");
+    expect(waits).toEqual([1_000, 2_000]);
+
+    await expect(
+      paced(() => Promise.reject(new Error("Cet étage n'existe plus.")), wait),
+    ).rejects.toThrow("Cet étage n'existe plus.");
+    expect(waits).toHaveLength(2);
   });
 });

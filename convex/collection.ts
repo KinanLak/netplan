@@ -10,7 +10,11 @@ import type { Doc } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
 import { openConnection } from "./integrations";
 import { cycleOf, isRunning, LEASE_MS } from "./lib/cycles";
-import { collectFromLibreNMS, expireStaleReads } from "./librenmsCycle";
+import {
+  collectFromLibreNMS,
+  expireStaleReads,
+  staleReadsOf,
+} from "./librenmsCycle";
 import { importFromNetBox } from "./netboxImport";
 import { schedulePush } from "./netboxPush";
 import { adminQuery, editorMutation, readerQuery } from "./lib/functions";
@@ -115,9 +119,24 @@ const begin = async (
   return running.startedAt;
 };
 
+/** Removes the statuses a site's old switch reads no longer vouch for. */
+export const expireSite = internalMutation({
+  args: { siteId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { siteId }) => {
+    const site = await ctx.db
+      .query("sites")
+      .withIndex("by_object_id", (q) => q.eq("objectId", siteId))
+      .unique();
+    const cycle = await cycleOf(ctx, siteId);
+    if (site && cycle) await expireStaleReads(ctx, site, cycle, Date.now());
+    return null;
+  },
+});
+
 /**
- * Run by the cron every minute: removes the statuses a read no longer
- * vouches for, and starts the cycle of each site that is due.
+ * Run by the cron every minute: has the statuses a read no longer vouches
+ * for removed, and starts the cycle of each site that is due.
  */
 export const startDue = internalMutation({
   args: {},
@@ -128,8 +147,13 @@ export const startDue = internalMutation({
     for (const site of await ctx.db.query("sites").collect()) {
       const cycle = await cycleOf(ctx, site.objectId);
       // Statuses expire even while cycles are paused or off, since nothing
-      // keeps them true then (ADR 0025).
-      if (cycle) await expireStaleReads(ctx, site, cycle, now);
+      // keeps them true then (ADR 0025). Each site in a transaction of its
+      // own: it reads all of the site's sightings.
+      if (cycle && staleReadsOf(site, cycle, now).size > 0) {
+        await ctx.scheduler.runAfter(0, internal.collection.expireSite, {
+          siteId: site.objectId,
+        });
+      }
       if (collectionPaused() || !site.automaticRefresh) continue;
       if (site.archivedAt !== undefined) continue;
       if (isRunning(cycle, now) || (cycle && cycle.nextRunAt > now)) continue;
