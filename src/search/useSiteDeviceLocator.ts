@@ -11,13 +11,14 @@ export type SiteDevice = FunctionReturnType<
 
 /**
  * The site's devices, placed or not, and a way to bring a placed one into
- * view on its floor.
+ * view on its floor. The list holds every device of the site, so it is
+ * asked for only while `isWanted`: not on every load of the map.
  */
-export function useSiteDeviceLocator() {
+export function useSiteDeviceLocator(isWanted: boolean) {
   const { site } = useCurrentSite();
   const devices = useQuery(
     api.devices.listForSite,
-    site ? { siteId: site.id } : "skip",
+    site && isWanted ? { siteId: site.id } : "skip",
   );
 
   const locate = (device: SiteDevice, options: { select: boolean }) => {

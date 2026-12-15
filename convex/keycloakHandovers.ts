@@ -14,10 +14,16 @@ const handoverOf = (ctx: QueryCtx | MutationCtx, userId: string) =>
  * Whether an admin handed this account to Keycloak and its first Keycloak
  * sign-in has not attached yet (ADR 0036).
  */
+export const isHandoverPending = async (
+  ctx: QueryCtx | MutationCtx,
+  userId: string,
+) => (await handoverOf(ctx, userId)) !== null;
+
+/** `isHandoverPending`, for an action, which has no database. */
 export const isPending = internalQuery({
   args: { userId: v.string() },
   returns: v.boolean(),
-  handler: async (ctx, { userId }) => (await handoverOf(ctx, userId)) !== null,
+  handler: async (ctx, { userId }) => await isHandoverPending(ctx, userId),
 });
 
 /**

@@ -52,4 +52,6 @@ record's Source section points to its questions in the
 - **[0040 — The push to NetBox writes only when a device's location changes, stamped with « Modifié par NetPlan le », and no longer writes when it was last seen](0040-netbox-push-on-move.md)**
 - **[0041 — The interface shows what the user can do and does not explain itself](0041-interface-shows-actions.md)** (supersedes the « Empty states » paragraph of 0026)
 - **[0042 — Where Portless is installed, the local instance opens by Portless names only, one label per worktree and service](0042-local-instance-opens-by-portless-name.md)**
+- **[0043 — The map renders only the devices in view, and below a zoom of 0.4 draws each as its outline, except where a cable path ends](0043-map-overview-outlines.md)**
+- **[0044 — Every public function finds its caller in one call into the auth component, and reads a Keycloak handover itself](0044-one-call-for-the-caller.md)**
 - **[0045 — A page's heartbeat renews a lease the presence list does not read, and the server drops a page whose lease ran out](0045-presence-renews-a-lease.md)**
