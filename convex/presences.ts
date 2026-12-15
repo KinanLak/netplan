@@ -49,9 +49,11 @@ export const updateOnlineUser = readerMutation({
     floorId: v.string(),
     // The page was focused or shown since its last heartbeat.
     active: v.boolean(),
+    // The page is on screen now.
+    visible: v.boolean(),
   },
   returns: v.null(),
-  handler: async (ctx, { clientId, floorId, active }) => {
+  handler: async (ctx, { clientId, floorId, active, visible }) => {
     const now = Date.now();
     const expiresAt = now + PRESENCE_LEASE_MS;
     const pages = await ctx.db
@@ -69,10 +71,10 @@ export const updateOnlineUser = readerMutation({
         userId: ctx.user.id,
         displayName: ctx.user.name,
         floorId,
-        // A plain heartbeat that comes back after its lease ran out, from a
-        // throttled background tab, must not pass for the page the user is
-        // looking at.
-        activeAt: active ? now : 0,
+        // A page whose lease ran out comes back with a plain heartbeat: from
+        // a throttled background tab it must not pass for the page the user
+        // is looking at, and from a page on screen that reconnects it is.
+        activeAt: active || visible ? now : 0,
         updatedAt: now,
       });
       await ctx.db.insert("presenceLeases", { presenceId, expiresAt });
