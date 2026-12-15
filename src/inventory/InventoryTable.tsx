@@ -446,7 +446,7 @@ function InventoryItem({
       ) : null}
       <td
         className={cn(
-          "sticky right-0 px-2 py-1.5 group-hover/row:bg-muted",
+          "sticky right-0 px-2 py-1.5 transition-colors duration-700 group-hover/row:bg-muted",
           highlighted ? "bg-accent" : "bg-card",
         )}
       >

@@ -13,8 +13,8 @@ them changed where the navigation stood and what it offered, and some pages
 already knew the way.
 
 Every signed-in page now renders the same sidebar (`AppSidebar` in
-`src/components/app-nav.tsx`): the logo, the site switcher (with a gear to the
-site's settings for an Admin), the pages Plan, Inventaire and Historique, and
+`src/components/app-nav.tsx`): the logo, the site (a switcher outside the
+administration, with a gear to the site's settings for an Admin), the pages Plan, Inventaire and Historique, and
 for an Admin an Administration group listing `ADMIN_SECTIONS`. A page is a
 link in that list; tabs and section bars stay inside a page for its parts
 (accounts and settings of the users page, the parts of a site's page). The
