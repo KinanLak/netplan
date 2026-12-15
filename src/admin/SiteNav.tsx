@@ -1,6 +1,7 @@
 import { HugeiconsIcon } from "@hugeicons/react";
 import { ArrowDown01Icon } from "@hugeicons/core-free-icons";
 import { buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -43,10 +44,10 @@ export function SiteNav({
       <div className="@min-[52rem]/site:hidden">
         <DropdownMenu>
           <DropdownMenuTrigger
-            className={buttonVariants({
-              variant: "outline",
-              className: "w-full justify-between",
-            })}
+            className={cn(
+              buttonVariants({ variant: "outline" }),
+              "w-full justify-between",
+            )}
           >
             <span className="flex items-center gap-1.5">
               Sections du site
