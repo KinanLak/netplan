@@ -60,7 +60,10 @@ The seed is the same in every worktree, so its names are stable targets:
   meeting room.
 - Étage 1: a room with switch `sw-demo-acces-e1`, sockets « Prise C-01 » to
   « Prise C-06 » and six PCs; a break room with an unused socket.
-- Every switch port is cabled to a socket and each socket to a PC.
+- Ground-floor sockets are cabled to the rear of the patch panel
+  « Brassage A », whose front ports are cabled to `sw-demo-acces-rdc`;
+  upstairs, sockets are cabled straight to `sw-demo-acces-e1`, except the
+  break room's. PCs have no cable: each stands next to its socket.
 
 The UI is in French. A change that other users should see live needs a
 second tab, signed in as another account.
