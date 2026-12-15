@@ -57,7 +57,9 @@ Its flags (`--status`, `--reseed`, `--down`, `--integrations`) and what a
 browser check needs from it are in the skill `test-netplan-app`.
 
 - It writes `.env.local` with a marker line and refuses to touch one it did
-  not write. Never point `.env.local` at a shared deployment by hand.
+  not write, including the one `convex codegen` or `convex dev` writes in a
+  checkout that has none: run `dev:agent` first. Never point `.env.local` at
+  a shared deployment by hand.
 - The seed (`convex/dev.ts`, data in `src/dev-seed/`) runs only where
   `ALLOW_DEV_SEED=true` and goes through `applyMapOperation`, so it obeys the
   same validation as users. It fills only what is missing, so a change to the
