@@ -596,6 +596,49 @@ describe("NetBox import", () => {
     expect((await cableIds()).toSorted()).toEqual(laid.toSorted());
   });
 
+  it("cables a NetBox port where this import put it, not on an absent device that once had it", async () => {
+    const lists = {
+      devices: [
+        device(12, "pc-0012"),
+        device(13, "pc-0013"),
+        device(20, "panel-a", { role: { id: 5 } }),
+      ],
+      interfaces: [{ id: 10, device: { id: 12 }, name: "1" }],
+      frontPorts: [{ id: 30, device: { id: 20 }, name: "F1" }],
+      cables: [
+        {
+          id: 100,
+          a_terminations: [{ object_type: "dcim.interface", object_id: 10 }],
+          b_terminations: [{ object_type: "dcim.frontport", object_id: 30 }],
+        },
+      ],
+    };
+    const { t, editor, siteId } = await importingSite(netboxServing(lists));
+    const cabledTo = async () =>
+      await t.run(async (ctx) => {
+        const cable = await ctx.db.query("cables").first();
+        if (!cable) return null;
+        const pc = await ctx.db
+          .query("devices")
+          .withIndex("by_object_id", (q) => q.eq("objectId", cable.aDeviceId))
+          .unique();
+        return pc?.name;
+      });
+    await refresh(editor, siteId);
+    expect(await cabledTo()).toBe("pc-0012");
+
+    // The port moves to pc-0013 while pc-0012 leaves NetBox, then back.
+    const [first, second, panel] = lists.devices;
+    lists.devices = [second, panel];
+    lists.interfaces = [{ id: 10, device: { id: 13 }, name: "1" }];
+    await refresh(editor, siteId);
+    expect(await cabledTo()).toBe("pc-0013");
+    lists.devices = [first, panel];
+    lists.interfaces = [{ id: 10, device: { id: 12 }, name: "1" }];
+    await refresh(editor, siteId);
+    expect(await cabledTo()).toBe("pc-0012");
+  });
+
   it("keeps an absent device with its MACs and cables, and links it again when NetBox returns it", async () => {
     const lists = {
       devices: [

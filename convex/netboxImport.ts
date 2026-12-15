@@ -169,6 +169,7 @@ export const importFromNetBox = async (
     }
   }
   const portsOf = Map.groupBy(cabling.ports, (port) => port.deviceExternalId);
+  const ends = new Map<string, Infer<typeof portEnd>>();
   for (const batch of portBatches([...written.values()], portsOf)) {
     let left = batch;
     while (left.length > 0) {
@@ -186,16 +187,25 @@ export const importFromNetBox = async (
       if (part.applied === 0) {
         return { ok: false, message: "Import NetBox trop volumineux." };
       }
+      for (const end of part.ends) ends.set(end.externalId, end);
       left = left.slice(part.applied);
     }
   }
   const kept = new Set<string>();
   let replacedCables = 0;
   for (let start = 0; start < cabling.cables.length; start += CABLE_BATCH) {
+    const batch = cabling.cables.slice(start, start + CABLE_BATCH);
+    const batchEnds = batch.flatMap(({ a, b }) =>
+      [a, b].flatMap((id) => {
+        const end = ends.get(id);
+        return end ? [end] : [];
+      }),
+    );
     const laid = await paced(() =>
       ctx.runMutation(internal.netboxImport.applyCables, {
         ...step,
-        cables: cabling.cables.slice(start, start + CABLE_BATCH),
+        cables: batch,
+        ends: batchEnds,
       }),
     );
     if (!laid) return { ok: true, message: "" };
@@ -253,7 +263,8 @@ export const importFromNetBox = async (
  */
 const PORT_BATCH = 2_000;
 const DEVICE_BATCH = 500;
-const CABLE_BATCH = 1_000;
+// A cable reads its NetBox row and the cables at both its ends.
+const CABLE_BATCH = 400;
 const CABLE_PAGE = 2_000;
 const DROP_BATCH = 500;
 /** Calls of the device step past which an import is given up. */
@@ -314,6 +325,14 @@ const stepBudget = () => {
     },
   };
 };
+
+/** Where a NetBox port now is: its device, port and floor. */
+const portEnd = v.object({
+  externalId: v.string(),
+  deviceId: v.string(),
+  portId: v.string(),
+  floorId: v.union(v.null(), v.string()),
+});
 
 /** What every step of an import names, to check it still applies. */
 const importArgs = {
@@ -403,16 +422,6 @@ export const apply = internalMutation({
     );
     const byId = new Map(inventory.map((device) => [device.objectId, device]));
     const now = Date.now();
-    // The site's MACs, read once rather than once per device: an import
-    // writes every device it brings, and a read each would pass the
-    // transaction's limit of 4,096 reads at a few thousand.
-    const macsOf = Map.groupBy(
-      await ctx.db
-        .query("deviceMacs")
-        .withIndex("by_site_mac", (q) => q.eq("siteId", siteId))
-        .collect(),
-      (row) => row.deviceId,
-    );
 
     const budget = stepBudget();
     let missing = 0;
@@ -467,7 +476,13 @@ export const apply = internalMutation({
     for (const { deviceId, macs } of written) {
       const kept = new Set(macs);
       const mine = new Set<string>();
-      for (const entry of macsOf.get(deviceId) ?? []) {
+      // A device the import creates has no MAC yet.
+      if (!byId.has(deviceId)) {
+        held.set(deviceId, mine);
+        continue;
+      }
+      if (!budget.take(1, 0)) return later();
+      for (const entry of await macRowsOf(ctx, deviceId)) {
         if (kept.has(entry.mac)) {
           mine.add(entry.mac);
           continue;
@@ -555,12 +570,18 @@ export const applyPorts = internalMutation({
     ),
     ports: v.array(importedPort),
   },
-  returns: v.union(v.null(), v.object({ applied: v.number() })),
+  returns: v.union(
+    v.null(),
+    v.object({ applied: v.number(), ends: v.array(portEnd) }),
+  ),
   handler: async (ctx, args) => {
     if (!(await heldImport(ctx, args))) return null;
     const wantedBy = Map.groupBy(args.ports, (port) => port.deviceExternalId);
     const budget = stepBudget();
     let applied = 0;
+    // Where each NetBox port now is, for its cables: an absent device keeps
+    // its ports, so their NetBox ids alone could name an older one.
+    const ends: Array<Infer<typeof portEnd>> = [];
     for (const { externalId, deviceId } of args.devices) {
       const device = await ctx.db
         .query("devices")
@@ -604,6 +625,12 @@ export const applyPorts = internalMutation({
         plan.ports.map(({ id, port }) => [port.externalId, id] as const),
       );
       for (const { id, port, order } of plan.ports) {
+        ends.push({
+          externalId: port.externalId,
+          deviceId,
+          portId: id,
+          floorId,
+        });
         const fields = {
           name: port.name,
           kind: port.kind,
@@ -633,53 +660,22 @@ export const applyPorts = internalMutation({
         }
       }
     }
-    return { applied };
+    return { applied, ends };
   },
 });
 
 /**
- * The site's ports NetBox brought, by their NetBox id, and its cables by
- * port, each read as one range.
- */
-const cablingOf = async (ctx: MutationCtx, siteId: string) => {
-  const [ports, cables] = await Promise.all([
-    ctx.db
-      .query("ports")
-      .withIndex("by_site", (q) => q.eq("siteId", siteId))
-      .collect(),
-    ctx.db
-      .query("cables")
-      .withIndex("by_site_source", (q) => q.eq("siteId", siteId))
-      .collect(),
-  ]);
-  const cableAt = new Map<string, Doc<"cables">>();
-  for (const cable of cables) {
-    cableAt.set(cable.aPortId, cable);
-    cableAt.set(cable.bPortId, cable);
-  }
-  return {
-    portOf: new Map(
-      ports.flatMap((port) =>
-        port.source?.integration === "netbox"
-          ? [[port.source.externalId, port] as const]
-          : [],
-      ),
-    ),
-    cableAt,
-    netboxCables: cables.filter(
-      (cable) => cable.source?.integration === "netbox",
-    ),
-  };
-};
-
-/**
- * Lays a batch of NetBox's cables between the ports it placed, the third
- * step. One NetBox lays on a port with a manual cable replaces it. Returns
- * the NetBox cables it laid or kept, and how many manual ones it replaced;
- * `null` once the import no longer applies.
+ * Lays a batch of NetBox's cables between the ports `applyPorts` placed
+ * (`ends`), the third step. One NetBox lays on a port with a manual cable
+ * replaces it. Returns the NetBox cables it laid or kept, and how many manual
+ * ones it replaced; `null` once the import no longer applies.
  */
 export const applyCables = internalMutation({
-  args: { ...importArgs, cables: v.array(importedCable) },
+  args: {
+    ...importArgs,
+    cables: v.array(importedCable),
+    ends: v.array(portEnd),
+  },
   returns: v.union(
     v.null(),
     v.object({ kept: v.array(v.string()), replaced: v.number() }),
@@ -688,56 +684,50 @@ export const applyCables = internalMutation({
     if (!(await heldImport(ctx, args))) return null;
     const { siteId } = args;
     const now = Date.now();
-    const { portOf, cableAt, netboxCables } = await cablingOf(ctx, siteId);
-    const byId = new Map(
-      netboxCables.map((row) => [row.source?.externalId ?? "", row]),
-    );
-    const drop = async (cable: Doc<"cables">) => {
-      await ctx.db.delete(cable._id);
-      cableAt.delete(cable.aPortId);
-      cableAt.delete(cable.bPortId);
-      if (cable.source) byId.delete(cable.source.externalId);
-    };
+    const endOf = new Map(args.ends.map((end) => [end.externalId, end]));
     const kept: Array<string> = [];
     let replaced = 0;
     for (const cable of args.cables) {
-      const a = portOf.get(cable.a);
-      const b = portOf.get(cable.b);
+      const a = endOf.get(cable.a);
+      const b = endOf.get(cable.b);
       if (!a || !b) continue;
-      const row = byId.get(cable.externalId);
-      const ends = [a.objectId, b.objectId].sort().join(" ");
+      const row = await ctx.db
+        .query("cables")
+        .withIndex("by_site_source", (q) =>
+          q
+            .eq("siteId", siteId)
+            .eq("source.integration", "netbox")
+            .eq("source.externalId", cable.externalId),
+        )
+        .first();
+      const ends = [a.portId, b.portId].sort().join(" ");
       if (row && [row.aPortId, row.bPortId].sort().join(" ") === ends) {
         kept.push(cable.externalId);
         continue;
       }
-      if (row) await drop(row);
-      for (const port of [a, b]) {
-        const other = cableAt.get(port.objectId);
+      if (row) await ctx.db.delete(row._id);
+      for (const end of [a, b]) {
+        const other = await cableRowAt(ctx, end.portId);
         if (!other) continue;
-        await drop(other);
+        await ctx.db.delete(other._id);
         if (!other.source) replaced += 1;
       }
-      const fields = {
+      await ctx.db.insert("cables", {
         ...cableRow(
           siteId,
           {
             id: `cable:${crypto.randomUUID()}`,
-            a: { deviceId: a.deviceId, portId: a.objectId },
-            b: { deviceId: b.deviceId, portId: b.objectId },
+            a: { deviceId: a.deviceId, portId: a.portId },
+            b: { deviceId: b.deviceId, portId: b.portId },
           },
           now,
           IMPORTED_BY,
         ),
         source: netbox(cable.externalId),
-        // A port repeats its device's floor (ADR 0048).
+        // A port is on its device's floor (ADR 0048).
         aFloorId: a.floorId,
         bFloorId: b.floorId,
-      };
-      const id = await ctx.db.insert("cables", fields);
-      const laid = { ...fields, _id: id, _creationTime: now };
-      cableAt.set(fields.aPortId, laid);
-      cableAt.set(fields.bPortId, laid);
-      byId.set(cable.externalId, laid);
+      });
       kept.push(cable.externalId);
     }
     return { kept, replaced };

@@ -1,10 +1,10 @@
 ---
 status: accepted
 date: 2026-12-15
-title: A NetBox import merges devices, ports and cables in steps, each a transaction that reads the site at once
+title: A NetBox import merges devices, ports and cables in steps of a bounded size
 ---
 
-# A NetBox import merges devices, ports and cables in steps, each a transaction that reads the site at once
+# A NetBox import merges devices, ports and cables in steps of a bounded size
 
 One mutation, `netboxImport.apply`, merged an import: for every device it
 wrote, it read the device's MACs twice, its ports and its floor, four reads
@@ -19,17 +19,18 @@ checks the cycle still holds the site and the settings are those NetBox was
 read with, and that writes at most 3,000 reads' and 10,000 writes' worth (a
 write to an existing document reads it):
 
-1. `apply` merges the devices and their MACs, reading the site's MACs as
-   one range. Out of budget, it says so and the action calls it again; each
+1. `apply` merges the devices and their MACs, reading the MACs of each
+   device it writes. Out of budget, it says so and the action calls it again; each
    call plans from what the base holds by then, so the devices written
    already need nothing more. The last call replaces the import reviews.
    Each call returns which device each NetBox device it went through now is.
 2. `applyPorts` gives NetBox's ports to those devices, as many as its budget
-   takes, skipping one deleted since, and puts each port on its device's
-   floor.
-3. `applyCables` lays NetBox's cables, 1,000 at a time, reading the site's
-   ports and cables as one range each; a cable's floors come from its ports
-   (ADR 0048).
+   takes, skipping one deleted since, and returns where each NetBox port now
+   is, on its device's floor.
+3. `applyCables` lays NetBox's cables, 400 at a time, between the ports the
+   previous step returned, never ports found by their NetBox id alone: an
+   absent device keeps its ports, so that id may name an older one. A
+   cable's floors are its ports' (ADR 0048).
 4. The action reads the site's NetBox cables a page at a time and
    `dropCables` removes, 500 at a time, those the import neither laid nor
    kept, unless they touch an absent device. `finishImport` dates the
