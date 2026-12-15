@@ -11,6 +11,7 @@ import { internalMutation, internalQuery } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
 import { cycleOf } from "./lib/cycles";
+import { placedDevicesOn, positionOf } from "./lib/devicePositions";
 import {
   claimSlot,
   placeNamer,
@@ -357,19 +358,15 @@ export const placeNextTo = async (
   socketId: string,
   clientId = SIGHTED_BY,
 ): Promise<boolean> => {
-  const socket = await deviceOf(ctx, socketId);
-  if (!socket?.placement) return false;
-  const { floorId } = socket.placement;
-  const size = device.placement?.size ?? DEFAULT_DEVICE_SIZES[device.type];
-  const others = (
-    await ctx.db
-      .query("devices")
-      .withIndex("by_floor", (q) => q.eq("placement.floorId", floorId))
-      .collect()
-  ).flatMap((other) =>
-    other.objectId === device.objectId || !other.placement
-      ? []
-      : [other.placement],
+  const socket = await positionOf(ctx, socketId);
+  if (!socket) return false;
+  const { floorId } = socket;
+  const size =
+    (await positionOf(ctx, device.objectId))?.size ??
+    DEFAULT_DEVICE_SIZES[device.type];
+  const others = (await placedDevicesOn(ctx, floorId)).flatMap(
+    ({ device: other, position }) =>
+      other.objectId === device.objectId ? [] : [position],
   );
   const walls = await ctx.db
     .query("walls")
@@ -377,7 +374,7 @@ export const placeNextTo = async (
     .collect();
   const spot = spotNextToSocket({
     floorId: floorId as FloorId,
-    socket: socket.placement,
+    socket,
     size,
     others,
     walls: walls.map(getWallCollisionRect),

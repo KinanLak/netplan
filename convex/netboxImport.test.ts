@@ -8,6 +8,7 @@ import {
 } from "./_test/auth.setup";
 import { stubFetch } from "./_test/fetch";
 import type { TestClient } from "./_test/auth.setup";
+import { setPlacement } from "./_test/placement";
 
 const TOKEN = "a-token-for-tests"; // gitleaks:allow
 const NETBOX = "https://netbox.test";
@@ -627,14 +628,14 @@ describe("NetBox import", () => {
               missingSince: now - missingFor,
               ...(row.name !== "pc-0013" && { offPlanSince: now - offPlanFor }),
             },
-            ...(row.name === "pc-0013" && {
-              placement: {
-                floorId: "floor:a",
-                position: { x: 0, y: 0 },
-                size: { width: 80, height: 80 },
-              },
-            }),
           });
+          if (row.name === "pc-0013") {
+            await setPlacement(ctx, row.objectId, {
+              floorId: "floor:a",
+              position: { x: 0, y: 0 },
+              size: { width: 80, height: 80 },
+            });
+          }
         }
         const cycle = await ctx.db
           .query("siteCycles")

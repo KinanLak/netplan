@@ -8,6 +8,7 @@ import {
   testBackend,
 } from "./_test/auth.setup";
 import type { TestClient } from "./_test/auth.setup";
+import { setPlacement } from "./_test/placement";
 
 const TOKEN = "a-token-for-tests"; // gitleaks:allow
 const NETBOX = "https://netbox.test";
@@ -121,12 +122,11 @@ async function pushingSite() {
       });
     }
     for (const objectId of ["device:B-01", "device:B-02"]) {
-      await device(objectId, "wall-port", {
-        placement: {
-          floorId: "floor:rdc",
-          position: { x: 0, y: 0 },
-          size: { width: 20, height: 20 },
-        },
+      await device(objectId, "wall-port");
+      await setPlacement(ctx, objectId, {
+        floorId: "floor:rdc",
+        position: { x: 0, y: 0 },
+        size: { width: 20, height: 20 },
       });
     }
     const fromNetBox = (externalId: string) => ({

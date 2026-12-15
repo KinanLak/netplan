@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { api } from "./_generated/api";
 import { signedInTest, createTestSite } from "./_test/auth.setup";
 import type { TestClient } from "./_test/auth.setup";
+import { setPlacement } from "./_test/placement";
 
 let counter = 0;
 
@@ -106,17 +107,18 @@ describe("devices", () => {
         macs: ["02:00:00:00:00:01"],
         ip: "192.0.2.5",
         serial: "SN-1",
-        placement: {
-          floorId,
-          position: { x: 0, y: 0 },
-          size: { width: 80, height: 80 },
-        },
+        placement: { floorId: floorId },
       });
       await ctx.db.insert("devices", {
         ...identity,
         objectId: "device:unplaced",
         name: "Unplaced",
         macs: [],
+      });
+      await setPlacement(ctx, "device:placed", {
+        floorId: floorId,
+        position: { x: 0, y: 0 },
+        size: { width: 80, height: 80 },
       });
     });
 
