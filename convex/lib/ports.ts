@@ -74,6 +74,89 @@ export const cableRow = (
   updatedBy,
 });
 
+/**
+ * The floor a device stands on. Its ports and the ends of its cables repeat
+ * it, so a floor reads its cabling in three index reads (ADR 0048).
+ */
+export const floorOfDevice = async (ctx: QueryCtx, deviceId: string) => {
+  const device = await ctx.db
+    .query("devices")
+    .withIndex("by_object_id", (q) => q.eq("objectId", deviceId))
+    .unique();
+  return device?.placement?.floorId ?? null;
+};
+
+type CableInsert = Omit<
+  Doc<"cables">,
+  "_id" | "_creationTime" | "aFloorId" | "bFloorId"
+>;
+
+/** A new cable's row, each end on its device's floor. */
+export const withCableFloors = async (ctx: QueryCtx, row: CableInsert) => {
+  const [aFloorId, bFloorId] = await Promise.all([
+    floorOfDevice(ctx, row.aDeviceId),
+    floorOfDevice(ctx, row.bDeviceId),
+  ]);
+  return { ...row, aFloorId, bFloorId };
+};
+
+/**
+ * Takes a device's ports and cable ends to the floor it now stands on, or
+ * off every floor. Whatever changes a device's floor calls it.
+ */
+export const moveCablingToFloor = async (
+  ctx: MutationCtx,
+  deviceId: string,
+  floorId: string | null,
+) => {
+  const [ports, fromA, fromB] = await Promise.all([
+    portRowsOf(ctx, deviceId),
+    ctx.db
+      .query("cables")
+      .withIndex("by_a_device", (q) => q.eq("aDeviceId", deviceId))
+      .collect(),
+    ctx.db
+      .query("cables")
+      .withIndex("by_b_device", (q) => q.eq("bDeviceId", deviceId))
+      .collect(),
+  ]);
+  for (const row of ports) {
+    if (row.floorId !== floorId) await ctx.db.patch(row._id, { floorId });
+  }
+  for (const row of fromA) {
+    if (row.aFloorId !== floorId) {
+      await ctx.db.patch(row._id, { aFloorId: floorId });
+    }
+  }
+  for (const row of fromB) {
+    if (row.bFloorId !== floorId) {
+      await ctx.db.patch(row._id, { bFloorId: floorId });
+    }
+  }
+};
+
+/** The ports of the devices on a floor. */
+export const floorPortRows = async (ctx: QueryCtx, floorId: string) =>
+  await ctx.db
+    .query("ports")
+    .withIndex("by_floor", (q) => q.eq("floorId", floorId))
+    .collect();
+
+/** The cables with at least one end on a floor, each once. */
+export const floorCableRows = async (ctx: QueryCtx, floorId: string) => {
+  const [fromA, fromB] = await Promise.all([
+    ctx.db
+      .query("cables")
+      .withIndex("by_a_floor", (q) => q.eq("aFloorId", floorId))
+      .collect(),
+    ctx.db
+      .query("cables")
+      .withIndex("by_b_floor", (q) => q.eq("bFloorId", floorId))
+      .collect(),
+  ]);
+  return [...fromA, ...fromB.filter((row) => row.aFloorId !== floorId)];
+};
+
 export const portRowsOf = async (ctx: QueryCtx, deviceId: string) =>
   await ctx.db
     .query("ports")
@@ -193,16 +276,21 @@ export const insertDeviceCabling = async (
     throw new ConvexError("Les câbles de cet équipement sont invalides.");
   }
   const now = Date.now();
+  // The device may already stand on a floor; its ports go there with it.
+  const floorId = await floorOfDevice(ctx, device.objectId);
   for (const value of ports) {
-    await ctx.db.insert(
-      "ports",
-      await observedPort(ctx, portRow(device.siteId, value)),
-    );
+    await ctx.db.insert("ports", {
+      ...(await observedPort(ctx, portRow(device.siteId, value))),
+      floorId,
+    });
   }
   for (const value of result.cables) {
     await ctx.db.insert(
       "cables",
-      cableRow(device.siteId, value, now, updatedBy),
+      await withCableFloors(
+        ctx,
+        cableRow(device.siteId, value, now, updatedBy),
+      ),
     );
   }
 };

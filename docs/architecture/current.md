@@ -167,7 +167,8 @@ port (`cables`). A front port of a patch panel points at its rear port, so
 the device drawer's port table traces a switch port through patch panels
 to its wall socket. Éditeurs cable and unplug ports from that table; a
 floor's document carries the cables of its devices, including those whose
-other end is elsewhere.
+other end is elsewhere. Ports and cable ends repeat their device's floor,
+which a floor's queries read by index (ADR 0048).
 
 ## Collection
 

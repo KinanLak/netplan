@@ -1,9 +1,9 @@
 import { v } from "convex/values";
 import { readerQuery } from "./lib/functions";
 import {
-  cableRowsOf,
+  floorCableRows,
+  floorPortRows,
   portRowOf,
-  portRowsOf,
   toCable,
   toPort,
 } from "./lib/ports";
@@ -82,39 +82,20 @@ export const getFloorWalls = readerQuery({
   },
 });
 
-const placedDeviceIdsOf = async (ctx: QueryCtx, floorId: string) =>
-  (
-    await ctx.db
-      .query("devices")
-      .withIndex("by_floor", (q) => q.eq("placement.floorId", floorId))
-      .collect()
-  ).map((row) => row.objectId);
-
 /** The ports of the floor's devices. */
 export const getFloorPorts = readerQuery({
   args: { floorId: v.string() },
   returns: v.array(port),
-  handler: async (ctx, { floorId }) => {
-    const deviceIds = await placedDeviceIdsOf(ctx, floorId);
-    const rows = await Promise.all(
-      deviceIds.map((deviceId) => portRowsOf(ctx, deviceId)),
-    );
-    return rows.flat().map(toPort);
-  },
+  handler: async (ctx, { floorId }) =>
+    (await floorPortRows(ctx, floorId)).map(toPort),
 });
 
 /** The cables with at least one end on the floor, each once. */
 export const getFloorCables = readerQuery({
   args: { floorId: v.string() },
   returns: v.array(cable),
-  handler: async (ctx, { floorId }) => {
-    const deviceIds = await placedDeviceIdsOf(ctx, floorId);
-    const rows = await Promise.all(
-      deviceIds.map((deviceId) => cableRowsOf(ctx, deviceId)),
-    );
-    const byId = new Map(rows.flat().map((row) => [row.objectId, row]));
-    return [...byId.values()].map(toCable);
-  },
+  handler: async (ctx, { floorId }) =>
+    (await floorCableRows(ctx, floorId)).map(toCable),
 });
 
 export const getFloorRevision = readerQuery({
@@ -251,13 +232,8 @@ export const getFloorPathEnds = readerQuery({
       });
     }
 
-    const cables = new Map(
-      (await Promise.all(rows.map((row) => cableRowsOf(ctx, row.objectId))))
-        .flat()
-        .map((row) => [row.objectId, row]),
-    );
     const farEnds = [];
-    for (const row of cables.values()) {
+    for (const row of await floorCableRows(ctx, floorId)) {
       const far = !onFloor.has(row.aDeviceId)
         ? row.aPortId
         : !onFloor.has(row.bDeviceId)

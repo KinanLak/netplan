@@ -119,6 +119,7 @@ async function pushingSite() {
         name,
         kind: "interface",
         order: 0,
+        floorId: null,
       });
     }
     for (const objectId of ["device:B-01", "device:B-02"]) {

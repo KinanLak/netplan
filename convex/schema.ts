@@ -333,14 +333,17 @@ export default defineSchema({
     // read (ADR 0025).
     seen: v.optional(v.literal(true)),
     source: v.optional(sourceRef),
+    // Its device's floor, null while the device is on none (ADR 0048).
+    floorId: v.union(v.string(), v.null()),
   })
     .index("by_object_id", ["objectId"])
     .index("by_device", ["deviceId"])
+    .index("by_floor", ["floorId"])
     // A trace crosses a patch panel from a rear port back to its front one.
     .index("by_rear_port", ["rearPortId"]),
 
-  // One cable per port. Each end repeats its device, so a floor finds the
-  // cables of its devices without reading their ports first.
+  // One cable per port. Each end repeats its device and that device's floor
+  // (ADR 0048), so a floor finds its cables without reading its devices.
   cables: defineTable({
     objectId: v.string(),
     siteId: v.string(),
@@ -348,6 +351,8 @@ export default defineSchema({
     aPortId: v.string(),
     bDeviceId: v.string(),
     bPortId: v.string(),
+    aFloorId: v.union(v.string(), v.null()),
+    bFloorId: v.union(v.string(), v.null()),
     source: v.optional(sourceRef),
     updatedAt: v.number(),
     updatedBy: v.string(),
@@ -355,6 +360,8 @@ export default defineSchema({
     .index("by_object_id", ["objectId"])
     .index("by_a_device", ["aDeviceId"])
     .index("by_b_device", ["bDeviceId"])
+    .index("by_a_floor", ["aFloorId"])
+    .index("by_b_floor", ["bFloorId"])
     .index("by_a_port", ["aPortId"])
     .index("by_b_port", ["bPortId"])
     .index("by_site_source", [
