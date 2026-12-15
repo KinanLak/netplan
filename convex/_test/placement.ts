@@ -1,5 +1,6 @@
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { positionOf } from "../lib/devicePositions";
+import { positionRowOf } from "../lib/mapRegion";
 
 export type TestPlacement = {
   floorId: string;
@@ -30,6 +31,7 @@ export const setPlacement = async (
     await ctx.db.insert("devicePositions", {
       deviceId,
       ...placement,
+      row: positionRowOf(placement.position),
       updatedAt: 0,
       updatedBy: "test",
     });

@@ -44,6 +44,7 @@ import type * as lib_integrationProbe from "../lib/integrationProbe.js";
 import type * as lib_keycloak from "../lib/keycloak.js";
 import type * as lib_keycloakRole from "../lib/keycloakRole.js";
 import type * as lib_mailTemplates from "../lib/mailTemplates.js";
+import type * as lib_mapRegion from "../lib/mapRegion.js";
 import type * as lib_netboxApi from "../lib/netboxApi.js";
 import type * as lib_overlayFiles from "../lib/overlayFiles.js";
 import type * as lib_ports from "../lib/ports.js";
@@ -117,6 +118,7 @@ declare const fullApi: ApiFromModules<{
   "lib/keycloak": typeof lib_keycloak;
   "lib/keycloakRole": typeof lib_keycloakRole;
   "lib/mailTemplates": typeof lib_mailTemplates;
+  "lib/mapRegion": typeof lib_mapRegion;
   "lib/netboxApi": typeof lib_netboxApi;
   "lib/overlayFiles": typeof lib_overlayFiles;
   "lib/ports": typeof lib_ports;

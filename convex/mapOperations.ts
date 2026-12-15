@@ -20,8 +20,18 @@ import {
   labelIsAsExpected,
 } from "../src/map-engine/labels";
 import { deleteDeviceMacs } from "./lib/deviceMacs";
-import { placedDevicesOn, positionOf } from "./lib/devicePositions";
+import { positionOf } from "./lib/devicePositions";
 import type { PlacedDevice } from "./lib/devicePositions";
+import {
+  GRID_SIZE,
+  MAX_WALL_LENGTH,
+  boundsOf,
+  positionRowOf,
+  positionsAround,
+  wallRowOf,
+  wallsAround,
+} from "./lib/mapRegion";
+import type { Extent, Rect } from "./lib/mapRegion";
 import { observedMetadata, observedPort } from "./lib/statuses";
 import { recordArrival } from "./history";
 import { syncOverlayFileReleases } from "./lib/overlayFiles";
@@ -118,15 +128,30 @@ type WritePlan = Array<
   | { kind: "deleteLabel"; rowId: Id<"mapLabels"> }
 >;
 
+/** A device near the change that the operation does not name: in the way. */
+type Neighbour = Pick<
+  PlannedDevice,
+  "objectId" | "floorId" | "position" | "size"
+>;
+
 interface PlanningState {
   /** The site of each loaded floor. */
   floorSites: Map<string, string>;
+  /** The placed devices the operation names, as planning leaves them. */
   devices: Map<string, PlannedDevice>;
+  /**
+   * The other devices standing around the places the operation touches
+   * (ADR 0047), which only collisions read.
+   */
+  neighbours: Map<string, Neighbour>;
+  /** Each loaded floor's largest device, `null` while it is unknown. */
+  extents: Map<string, Extent | null>;
   /** Referenced devices that exist in the inventory but on no floor. */
   unplacedDevices: Map<string, UnplacedDevice>;
   /** The device owning each loaded MAC address, keyed by `macKey`. */
   macOwners: Map<string, string>;
 
+  /** The walls the operation names and those around its places. */
   walls: Map<string, PlannedWall>;
   /**
    * The loaded ports and cables: those of created and deleted devices, and
@@ -142,7 +167,7 @@ interface PlanningState {
   overlayRowIds: Map<string, Id<"floorOverlays">>;
   overlayFiles: Map<string, { width: number; height: number }>;
   touchedOverlayFileIds: Set<string>;
-  /** The free text labels of the loaded floors, and those the scope names. */
+  /** The free text labels the operation names. */
   labels: Map<string, PlannedLabel>;
   affectedFloorIds: Set<string>;
   /** Cables an undone deletion could not lay again (`cablesToLay`). */
@@ -150,7 +175,6 @@ interface PlanningState {
   plan: WritePlan;
 }
 
-const GRID_SIZE = 20;
 const WALL_THICKNESS = GRID_SIZE;
 const MAX_BATCH_OPERATIONS = 100;
 const MAX_WALLS_PER_OPERATION = 500;
@@ -231,6 +255,14 @@ const normalizeWallBlockPoints = (
 const canonicalWall = (wall: WallInput): WallInput | null => {
   const normalized = normalizeWallBlockPoints(wall.start, wall.end);
   if (!normalized) return null;
+  // A wall is a block, at most one cell long, so a region finds it by its
+  // start (ADR 0047).
+  if (
+    normalized.end.x - normalized.start.x > MAX_WALL_LENGTH ||
+    normalized.end.y - normalized.start.y > MAX_WALL_LENGTH
+  ) {
+    return null;
+  }
   const geometryKey = `${normalized.start.x}:${normalized.start.y}:${normalized.end.x}:${normalized.end.y}`;
   if (wall.geometryKey !== geometryKey) return null;
   if (validatePosition(normalized.start) || validatePosition(normalized.end)) {
@@ -451,9 +483,13 @@ const collectOperationScope = (
       scope.deviceIds.add(operation.device.id);
       break;
     case "walls.add":
-      // Created wall ids are covered by loading their declared floor;
-      // replayed operations are already deduplicated by opId upstream.
-      for (const wall of operation.walls) scope.floorIds.add(wall.floorId);
+      // Planning rejects longer lists before it would need these rows.
+      if (operation.walls.length <= MAX_WALLS_PER_OPERATION) {
+        for (const wall of operation.walls) {
+          scope.floorIds.add(wall.floorId);
+          scope.wallIds.add(wall.id);
+        }
+      }
       break;
     case "walls.delete":
       for (const wallId of operation.wallIds) scope.wallIds.add(wallId);
@@ -583,6 +619,143 @@ const loadCabling = async (ctx: MutationCtx, scope: OperationScope) => {
   return { ports, cables, cabledPorts };
 };
 
+/** Where a device stands, as an operation's region needs it. */
+type Footprint = Pick<PlannedDevice, "floorId" | "position" | "size">;
+
+const rectOfFootprint = ({ position, size }: Footprint): Rect => ({
+  ...position,
+  ...size,
+});
+
+/**
+ * The rectangles an operation lays something on or slides something
+ * through, per floor (ADR 0047). `known` holds where the devices it names
+ * stand; a batch's later steps see where its earlier ones put them.
+ */
+const operationRegions = (
+  operation: OperationInput,
+  known: Map<string, Footprint>,
+  regions: Map<string, Array<Rect>> = new Map(),
+): Map<string, Array<Rect>> => {
+  const add = (floorId: string, rect: Rect) => {
+    const list = regions.get(floorId) ?? [];
+    list.push(rect);
+    regions.set(floorId, list);
+  };
+  switch (operation.kind) {
+    case "device.create":
+    case "device.place": {
+      const { id, floorId, position, size } = operation.device;
+      add(floorId, { ...position, ...size });
+      known.set(id, { floorId, position, size });
+      break;
+    }
+    case "device.patch": {
+      const current = known.get(operation.deviceId);
+      if (!current) break;
+      const next = {
+        floorId: current.floorId,
+        position: operation.patch.position ?? current.position,
+        size: operation.patch.size ?? current.size,
+      };
+      add(next.floorId, rectOfFootprint(next));
+      known.set(operation.deviceId, next);
+      break;
+    }
+    case "devices.move":
+      for (const member of operation.from.slice(0, MAX_BATCH_OPERATIONS)) {
+        const current = known.get(member.deviceId);
+        if (!current) continue;
+        const next = {
+          ...current,
+          position: {
+            x: current.position.x + operation.offset.x,
+            y: current.position.y + operation.offset.y,
+          },
+        };
+        // Its way runs between the two, inside their bounds.
+        add(current.floorId, rectOfFootprint(current));
+        add(current.floorId, rectOfFootprint(next));
+        known.set(member.deviceId, next);
+      }
+      break;
+    case "device.delete":
+    case "device.unplace":
+      known.delete(operation.deviceId);
+      break;
+    case "walls.add":
+      for (const wall of operation.walls.slice(0, MAX_WALLS_PER_OPERATION)) {
+        add(wall.floorId, getWallCollisionRect(wall));
+      }
+      break;
+    case "batch":
+      for (const subOperation of operation.operations) {
+        operationRegions(
+          { ...subOperation, meta: operation.meta },
+          known,
+          regions,
+        );
+      }
+      break;
+    case "walls.delete":
+    case "overlay.set":
+    case "overlay.patch":
+    case "label.create":
+    case "label.patch":
+    case "label.delete":
+      break;
+  }
+  return regions;
+};
+
+const largestOf = (sizes: Iterable<Extent>, from?: Extent): Extent => {
+  let width = from?.width ?? 0;
+  let height = from?.height ?? 0;
+  for (const size of sizes) {
+    width = Math.max(width, size.width);
+    height = Math.max(height, size.height);
+  }
+  return { width, height };
+};
+
+/**
+ * The positions around a floor's region. A floor whose largest device is
+ * not known yet is read whole once, which tells it.
+ */
+const loadPositionsAround = async (
+  ctx: MutationCtx,
+  floorId: string,
+  region: Rect | null,
+  extent: Extent | undefined,
+): Promise<{
+  positions: Array<Doc<"devicePositions">>;
+  extent: Extent | null;
+}> => {
+  if (extent) {
+    return {
+      positions: region
+        ? await positionsAround(ctx, floorId, region, extent)
+        : [],
+      extent,
+    };
+  }
+  if (!region) return { positions: [], extent: null };
+  const positions = await ctx.db
+    .query("devicePositions")
+    .withIndex("by_floor", (q) => q.eq("floorId", floorId))
+    .collect();
+  return {
+    positions,
+    extent: largestOf(positions.map((row) => row.size)),
+  };
+};
+
+const plannedWallFromRow = ({
+  _id,
+  _creationTime,
+  ...wall
+}: Doc<"walls">): PlannedWall => ({ ...wall, rowId: _id });
+
 const buildPlanningState = async (
   ctx: MutationCtx,
   operation: OperationInput,
@@ -590,8 +763,8 @@ const buildPlanningState = async (
   const scope = collectOperationScope(operation);
 
   // Resolve the floors of referenced objects through point lookups, then
-  // load only those floors' rows.
-  const [deviceRefs, wallRefs, labelRefs] = await Promise.all([
+  // read only around the places the operation touches on them.
+  const [deviceRefs, positionRefs, wallRefs, labelRefs] = await Promise.all([
     Promise.all(
       [...scope.deviceIds].map((objectId) =>
         ctx.db
@@ -599,6 +772,9 @@ const buildPlanningState = async (
           .withIndex("by_object_id", (q) => q.eq("objectId", objectId))
           .unique(),
       ),
+    ),
+    Promise.all(
+      [...scope.deviceIds].map((objectId) => positionOf(ctx, objectId)),
     ),
     Promise.all(
       [...scope.wallIds].map((objectId) =>
@@ -620,11 +796,23 @@ const buildPlanningState = async (
 
   const floorIds = new Set(scope.floorIds);
   const unplacedDevices = new Map<string, UnplacedDevice>();
+  const positionByDevice = new Map(
+    positionRefs.flatMap((row) => (row ? [[row.deviceId, row] as const] : [])),
+  );
+  const devices = new Map<string, PlannedDevice>();
   for (const row of deviceRefs) {
     if (!row) continue;
     const { _id, _creationTime, placement, ...device } = row;
-    if (placement) floorIds.add(placement.floorId);
-    else unplacedDevices.set(row.objectId, { ...device, rowId: _id });
+    const position = positionByDevice.get(row.objectId);
+    if (placement && position) {
+      floorIds.add(placement.floorId);
+      devices.set(
+        row.objectId,
+        plannedDeviceFromRow({ device: row, position }),
+      );
+    } else if (!placement) {
+      unplacedDevices.set(row.objectId, { ...device, rowId: _id });
+    }
   }
   for (const row of wallRefs) {
     if (row) floorIds.add(row.floorId);
@@ -634,7 +822,15 @@ const buildPlanningState = async (
   }
 
   const floorIdList = [...floorIds];
-  const floorSites = await loadFloorSites(ctx, floorIdList);
+  const regions = operationRegions(
+    operation,
+    new Map([...devices].map(([id, device]) => [id, device])),
+  );
+  const regionOf = (floorId: string) => boundsOf(regions.get(floorId) ?? []);
+  const [floorSites, revisionRows] = await Promise.all([
+    loadFloorSites(ctx, floorIdList),
+    Promise.all(floorIdList.map((floorId) => revisionRowOf(ctx, floorId))),
+  ]);
   const macOwnerRows = await Promise.all(
     scope.createdMacs.map(({ floorId, mac }) => {
       const siteId = floorSites.get(floorId);
@@ -645,60 +841,66 @@ const buildPlanningState = async (
         .unique();
     }),
   );
-  const [
-    devicesByFloor,
-    wallsByFloor,
-    overlayRows,
-    overlayFileRows,
-    cabling,
-    labelsByFloor,
-  ] = await Promise.all([
-    Promise.all(floorIdList.map((floorId) => placedDevicesOn(ctx, floorId))),
-    Promise.all(
-      floorIdList.map((floorId) =>
-        ctx.db
-          .query("walls")
-          .withIndex("by_floor", (q) => q.eq("floorId", floorId))
-          .collect(),
+  const [nearby, wallsByFloor, overlayRows, overlayFileRows, cabling] =
+    await Promise.all([
+      Promise.all(
+        floorIdList.map((floorId, i) =>
+          loadPositionsAround(
+            ctx,
+            floorId,
+            regionOf(floorId),
+            revisionRows[i]?.deviceExtent,
+          ),
+        ),
       ),
-    ),
-    Promise.all(
-      floorIdList.map((floorId) =>
-        ctx.db
-          .query("floorOverlays")
-          .withIndex("by_floor", (q) => q.eq("floorId", floorId))
-          .unique(),
+      Promise.all(
+        floorIdList.map((floorId) => {
+          const region = regionOf(floorId);
+          return region ? wallsAround(ctx, floorId, region) : [];
+        }),
       ),
-    ),
-    Promise.all(
-      [...scope.overlayFileIds].map((fileId) =>
-        ctx.db
-          .query("floorOverlayFiles")
-          .withIndex("by_object_id", (q) => q.eq("objectId", fileId))
-          .unique(),
+      Promise.all(
+        floorIdList.map((floorId) =>
+          ctx.db
+            .query("floorOverlays")
+            .withIndex("by_floor", (q) => q.eq("floorId", floorId))
+            .unique(),
+        ),
       ),
-    ),
-    loadCabling(ctx, scope),
-    Promise.all(
-      floorIdList.map((floorId) =>
-        ctx.db
-          .query("mapLabels")
-          .withIndex("by_floor", (q) => q.eq("floorId", floorId))
-          .collect(),
+      Promise.all(
+        [...scope.overlayFileIds].map((fileId) =>
+          ctx.db
+            .query("floorOverlayFiles")
+            .withIndex("by_object_id", (q) => q.eq("objectId", fileId))
+            .unique(),
+        ),
       ),
-    ),
-  ]);
+      loadCabling(ctx, scope),
+    ]);
   const loadedOverlays = overlayRows.flatMap((row) => (row ? [row] : []));
 
-  const devices = devicesByFloor.flat();
-  const walls = wallsByFloor.flat();
+  const neighbours = new Map<string, Neighbour>();
+  for (const { positions } of nearby) {
+    for (const row of positions) {
+      if (scope.deviceIds.has(row.deviceId)) continue;
+      neighbours.set(row.deviceId, {
+        objectId: row.deviceId,
+        floorId: row.floorId,
+        position: row.position,
+        size: row.size,
+      });
+    }
+  }
+  const walls = new Map<string, PlannedWall>();
+  for (const row of [...wallRefs, ...wallsByFloor.flat()]) {
+    if (row) walls.set(row.objectId, plannedWallFromRow(row));
+  }
   return {
     floorSites,
-    devices: new Map(
-      devices.map(
-        (placed) =>
-          [placed.device.objectId, plannedDeviceFromRow(placed)] as const,
-      ),
+    devices,
+    neighbours,
+    extents: new Map(
+      floorIdList.map((floorId, i) => [floorId, nearby[i].extent] as const),
     ),
     unplacedDevices,
     macOwners: new Map(
@@ -706,25 +908,10 @@ const buildPlanningState = async (
         row ? [[macKey(row.siteId, row.mac), row.deviceId] as const] : [],
       ),
     ),
-    walls: new Map(
-      walls.map((wall) => [
-        wall.objectId,
-        {
-          rowId: wall._id,
-          objectId: wall.objectId,
-          floorId: wall.floorId,
-          start: wall.start,
-          end: wall.end,
-          color: wall.color,
-          geometryKey: wall.geometryKey,
-          updatedAt: wall.updatedAt,
-          updatedBy: wall.updatedBy,
-        },
-      ]),
-    ),
+    walls,
     ...cabling,
     wallGeometry: new Map(
-      walls.map((wall) => [
+      [...walls.values()].map((wall) => [
         wallGeometryKey(wall.floorId, wall.geometryKey),
         wall.objectId,
       ]),
@@ -748,12 +935,11 @@ const buildPlanningState = async (
     ),
     touchedOverlayFileIds: new Set(),
     labels: new Map(
-      labelsByFloor
-        .flat()
-        .map(({ _id, _creationTime, ...label }) => [
-          label.objectId,
-          { ...label, rowId: _id },
-        ]),
+      labelRefs.flatMap((row) => {
+        if (!row) return [];
+        const { _id, _creationTime, ...label } = row;
+        return [[label.objectId, { ...label, rowId: _id }] as const];
+      }),
     ),
     affectedFloorIds: new Set(),
     droppedCables: 0,
@@ -795,6 +981,12 @@ const updatePlannedDeviceInsert = (
   }
 };
 
+/** Every placed device planning knows of: those it names, then the rest. */
+function* devicesInTheWay(state: PlanningState): Iterable<Neighbour> {
+  yield* state.devices.values();
+  yield* state.neighbours.values();
+}
+
 const validateDevicePlacement = (
   state: PlanningState,
   device: Pick<PlannedDevice, "objectId" | "floorId" | "position" | "size">,
@@ -802,7 +994,7 @@ const validateDevicePlacement = (
   const shapeError = validateDeviceShape(device);
   if (shapeError) return shapeError;
 
-  for (const other of state.devices.values()) {
+  for (const other of devicesInTheWay(state)) {
     if (other.objectId === device.objectId) continue;
     if (other.floorId !== device.floorId) continue;
     if (
@@ -840,7 +1032,7 @@ const wallCollidesWithDevice = (
   wall: WallInput,
 ): boolean => {
   const rect = getWallCollisionRect(wall);
-  for (const device of state.devices.values()) {
+  for (const device of devicesInTheWay(state)) {
     if (device.floorId !== wall.floorId) continue;
     if (
       rectanglesOverlap(
@@ -1122,7 +1314,7 @@ const planDevicesMove = (
   }
 
   const refusal = groupMoveRefusal(members.map(rectOf), operation.offset, {
-    devices: [...state.devices.values()]
+    devices: [...devicesInTheWay(state)]
       .filter((other) => other.floorId === floorId && !ids.has(other.objectId))
       .map(rectOf),
     walls: [...state.walls.values()]
@@ -1350,6 +1542,7 @@ const planWallsAdd = (
       end: wall.end,
       color: wall.color,
       geometryKey: wall.geometryKey,
+      row: wallRowOf(wall.start),
       updatedAt: operation.meta.createdAt,
       updatedBy: operation.meta.clientId,
     };
@@ -1645,24 +1838,61 @@ const planOperation = (
   }
 };
 
+const revisionRowOf = (ctx: MutationCtx, floorId: string) =>
+  ctx.db
+    .query("documentRevisions")
+    .withIndex("by_floor", (q) => q.eq("floorId", floorId))
+    .unique();
+
+/**
+ * Each affected floor's largest device once the plan is written: it only
+ * grows, and stays unknown on a floor planning has not read whole.
+ */
+const plannedExtents = (state: PlanningState): Map<string, Extent> => {
+  const sizes = new Map<string, Array<Extent>>();
+  for (const write of state.plan) {
+    const placed =
+      write.kind === "insertDevice"
+        ? write.value
+        : write.kind === "patchDevice"
+          ? write.value.placement
+          : undefined;
+    if (!placed) continue;
+    sizes.set(placed.floorId, [
+      ...(sizes.get(placed.floorId) ?? []),
+      placed.size,
+    ]);
+  }
+  const extents = new Map<string, Extent>();
+  for (const floorId of state.affectedFloorIds) {
+    const known = state.extents.get(floorId);
+    if (known) extents.set(floorId, largestOf(sizes.get(floorId) ?? [], known));
+  }
+  return extents;
+};
+
 const bumpDocumentRevisions = async (
   ctx: MutationCtx,
   floorIds: ReadonlySet<string>,
+  extents: Map<string, Extent>,
   now: number,
 ): Promise<Map<string, number>> => {
   const revisions = new Map<string, number>();
   for (const floorId of floorIds) {
-    const existing = await ctx.db
-      .query("documentRevisions")
-      .withIndex("by_floor", (q) => q.eq("floorId", floorId))
-      .unique();
+    const existing = await revisionRowOf(ctx, floorId);
     const revision = (existing?.revision ?? 0) + 1;
+    const deviceExtent = extents.get(floorId);
     if (existing) {
-      await ctx.db.patch(existing._id, { revision, updatedAt: now });
+      await ctx.db.patch(existing._id, {
+        revision,
+        updatedAt: now,
+        ...(deviceExtent && { deviceExtent }),
+      });
     } else {
       await ctx.db.insert("documentRevisions", {
         floorId,
         revision,
+        deviceExtent,
         updatedAt: now,
       });
     }
@@ -1685,7 +1915,12 @@ const patchDevice = async (
   if (!row) return;
   const position = await positionOf(ctx, row.objectId);
   if (placement) {
-    const value = { ...placement, updatedAt, updatedBy };
+    const value = {
+      ...placement,
+      row: positionRowOf(placement.position),
+      updatedAt,
+      updatedBy,
+    };
     if (position) await ctx.db.patch(position._id, value);
     else {
       await ctx.db.insert("devicePositions", {
@@ -1729,6 +1964,7 @@ const executePlan = async (ctx: MutationCtx, plan: WritePlan) => {
           floorId: write.value.floorId,
           position: write.value.position,
           size: write.value.size,
+          row: positionRowOf(write.value.position),
           updatedAt: write.value.updatedAt,
           updatedBy: write.value.updatedBy,
         });
@@ -1907,6 +2143,7 @@ export const applyMapOperation = async (
     const revisions = await bumpDocumentRevisions(
       ctx,
       state.affectedFloorIds,
+      plannedExtents(state),
       now,
     );
     floorId = singleAffectedFloorId(state);

@@ -56,3 +56,4 @@ record's Source section points to its questions in the
 - **[0044 — Every public function finds its caller in one call into the auth component, and reads a Keycloak handover itself](0044-one-call-for-the-caller.md)**
 - **[0045 — A page's heartbeat renews a lease the presence list does not read, and the server drops a page whose lease ran out](0045-presence-renews-a-lease.md)**
 - **[0046 — Where a placed device stands lives in a row of its own, so a move rewrites no device](0046-device-positions-apart.md)**
+- **[0047 — A map operation reads only around the places it touches, and a wall is at most one cell long](0047-map-operations-read-around-their-places.md)**
