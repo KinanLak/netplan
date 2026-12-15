@@ -8,7 +8,7 @@ import { insertManualDevice } from "./devices";
 import { editorMutation, editorQuery } from "./lib/functions";
 import { requireOpenSite } from "./sites";
 import { ignoredMacsOf, ignoredRowsOf } from "./lib/ignoredMacs";
-import { deviceOf, ownerOf, placeNextTo } from "./librenmsCycle";
+import { deviceOf, macCarriersOf, ownerOf, placeNextTo } from "./librenmsCycle";
 import { normalizeMac } from "../src/devices/mac";
 
 const portName = async (ctx: Parameters<typeof deviceOf>[0], portId: string) =>
@@ -19,25 +19,45 @@ const portName = async (ctx: Parameters<typeof deviceOf>[0], portId: string) =>
       .unique()
   )?.name ?? null;
 
-/** Where a sighting is: its switch, port and socket, by name. */
-const placeOf = async (ctx: QueryCtx, row: Doc<"macSightings">) => {
-  const socket =
-    row.socketId === undefined ? null : await deviceOf(ctx, row.socketId);
-  return {
-    switchName: (await deviceOf(ctx, row.switchId))?.name ?? null,
-    portName: await portName(ctx, row.portId),
-    socket: socket
-      ? {
-          id: socket.objectId,
-          name: socket.name,
-          placed: socket.placement !== undefined,
-        }
-      : null,
+/**
+ * Where sightings are: their switch, port and socket, by name. Many unknown
+ * MACs sit behind the same switch, so each device and port is read once.
+ */
+const placeNamer = (ctx: QueryCtx) => {
+  const devices = new Map<string, Promise<Doc<"devices"> | null>>();
+  const ports = new Map<string, Promise<string | null>>();
+  const device = (id: string) => {
+    const known = devices.get(id) ?? deviceOf(ctx, id);
+    devices.set(id, known);
+    return known;
+  };
+  const port = (id: string) => {
+    const known = ports.get(id) ?? portName(ctx, id);
+    ports.set(id, known);
+    return known;
+  };
+  return async (row: Doc<"macSightings">) => {
+    const socket =
+      row.socketId === undefined ? null : await device(row.socketId);
+    return {
+      switchName: (await device(row.switchId))?.name ?? null,
+      portName: await port(row.portId),
+      socket: socket
+        ? {
+            id: socket.objectId,
+            name: socket.name,
+            placed: socket.placement !== undefined,
+          }
+        : null,
+    };
   };
 };
 
-const lastSeenOf = async (ctx: QueryCtx, row: Doc<"macSightings">) => {
-  const place = await placeOf(ctx, row);
+const lastSeenOf = async (
+  nameOf: ReturnType<typeof placeNamer>,
+  row: Doc<"macSightings">,
+) => {
+  const place = await nameOf(row);
   return {
     at: row.seenAt,
     switchName: place.switchName,
@@ -73,15 +93,17 @@ export const listForSite = editorQuery({
       .withIndex("by_site_mac", (q) => q.eq("siteId", siteId))
       .collect();
     const ignored = await ignoredMacsOf(ctx, siteId);
+    // A device may have gained a MAC since the last cycle. One read of the
+    // site's MACs, not one per sighting: a large site has thousands.
+    const carried = await macCarriersOf(ctx, siteId);
+    const nameOf = placeNamer(ctx);
     const unknown = [];
     for (const row of rows) {
-      if (ignored.has(row.mac)) continue;
-      // A device may have gained the MAC since the last cycle.
-      if (await ownerOf(ctx, siteId, row.mac)) continue;
+      if (ignored.has(row.mac) || carried.has(row.mac)) continue;
       unknown.push({
         mac: row.mac,
         seenAt: row.seenAt,
-        ...(await placeOf(ctx, row)),
+        ...(await nameOf(row)),
       });
     }
     return unknown.toSorted((a, b) => b.seenAt - a.seenAt);
@@ -211,7 +233,9 @@ export const ignore = editorMutation({
         ignoredBy: ctx.user.id,
         ignoredByName: ctx.user.name,
         ignoredAt,
-        ...(sighting && { lastSeen: await lastSeenOf(ctx, sighting) }),
+        ...(sighting && {
+          lastSeen: await lastSeenOf(placeNamer(ctx), sighting),
+        }),
       });
     }
     return null;
@@ -252,13 +276,15 @@ export const listIgnored = editorQuery({
   ),
   handler: async (ctx, { siteId }) => {
     const ignored = [];
+    const carried = await macCarriersOf(ctx, siteId);
+    const nameOf = placeNamer(ctx);
     for (const row of await ignoredRowsOf(ctx, siteId)) {
       // A device that gained the MAC takes it out of both lists.
-      if (await ownerOf(ctx, siteId, row.mac)) continue;
+      if (carried.has(row.mac)) continue;
       // Still seen: where it is now; gone: where it was when ignored.
       const sighting = await sightingOf(ctx, siteId, row.mac);
       const lastSeen = sighting
-        ? await lastSeenOf(ctx, sighting)
+        ? await lastSeenOf(nameOf, sighting)
         : row.lastSeen;
       ignored.push({
         mac: row.mac,

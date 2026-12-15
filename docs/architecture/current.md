@@ -201,6 +201,10 @@ stops every cycle on a server.
   socket, or while on no floor, is placed next to it through
   `applyMapOperation` with the client id `librenms`. A MAC no device carries
   is listed in the inventory, where an Éditeur turns it into an endpoint.
+  `recordSightings` decides in one transaction and stores its writes (rows,
+  port facts, each device's place, history and status) as pages in
+  `cycleSettlements`, each applied in a transaction of its own (ADR 0049);
+  the next cycle, or the minute cron, applies a page one left.
 
 A LibreNMS step keeps each polled switch's result (`switches`: name, ok,
 notes) next to its message; the message alone stays readable on the site
@@ -277,7 +281,8 @@ Built by lot 3b (ADR 0025) and redrawn by the UX lot U3 (ADR 0029).
   read (`siteCycles.switchReads`). A switch's status, its ports' link and
   "Appareil vu", and the status of every device last seen on it rest on
   that read. Past two intervals plus the lease, 25 minutes by default, the
-  minute cron expires them (`expireStaleReads`): port facts go, and a device or switch
+  minute cron expires them, one scheduled `expireSite` per site
+  whose pages a drain applies (`expireStaleReads`): port facts go, and a device or switch
   the network did see turns `stale`, « Plus de nouvelles depuis … », with
   `metadata.lastSeenAt` (ADR 0032), so a dead LibreNMS shows as such rather
   than freezing the map. « Inconnu » means never seen.

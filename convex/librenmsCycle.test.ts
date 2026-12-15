@@ -15,7 +15,7 @@ import {
 } from "./_test/auth.setup";
 import { stubFetch } from "./_test/fetch";
 import { recordArrival } from "./history";
-import { MISSING_NOTE } from "./librenmsCycle";
+import { MISSING_NOTE, paced } from "./librenmsCycle";
 import type { TestClient } from "./_test/auth.setup";
 import { placementOf as placementRow, setPlacement } from "./_test/placement";
 
@@ -951,6 +951,18 @@ describe("the LibreNMS step", () => {
     expect(await statusOf(admin, "device:sw")).toBe("stale");
   });
 
+  it("lets the statuses of an archived site expire", async () => {
+    setSystemTime(new Date("2026-10-16T08:00:00Z"));
+    const { admin, siteId, signIn } = await siteWithLibreNMS();
+    librenms.state.fdb = [{ port_id: 101, mac_address: PC }];
+    await cycle(admin, siteId);
+    expect(await statusOf(admin, "device:pc")).toBe("up");
+    await admin.mutation(api.sites.setArchived, { siteId, archived: true });
+    setSystemTime(new Date("2026-10-16T10:16:00Z"));
+    await tick(await signIn());
+    expect(await statusOf(admin, "device:pc")).toBe("stale");
+  });
+
   it("brings a device back with the status its read still vouches for", async () => {
     setSystemTime(new Date("2026-10-16T08:00:00Z"));
     const { admin, siteId, signIn } = await siteWithLibreNMS();
@@ -1362,6 +1374,77 @@ describe("the LibreNMS step", () => {
     ]);
   });
 
+  it("places and brings online every device a first cycle sees, over as many transactions as it takes", async () => {
+    const { admin, siteId } = await siteWithLibreNMS();
+    const buildingId = await admin.mutation(api.buildings.create, {
+      siteId,
+      objectId: "building:many",
+      name: "Bâtiment",
+    });
+    const floorId = await admin.mutation(api.floors.create, {
+      objectId: "floor:many",
+      buildingId,
+      name: "RDC",
+    });
+    await admin.mutation(api.devices.create, {
+      siteId,
+      deviceId: "device:socket-2",
+      type: "wall-port",
+      identity: { name: "socket-2", macs: [] },
+      cables: [
+        {
+          id: "cable:desk-2",
+          a: { deviceId: "device:sw", portId: "port:device:sw:interface:2" },
+          b: {
+            deviceId: "device:socket-2",
+            portId: "port:device:socket-2:front:1",
+          },
+        },
+      ],
+    });
+    await admin.run(async (ctx) => {
+      for (const [deviceId, x] of [
+        ["device:socket", 400],
+        ["device:socket-2", 1400],
+      ] as const) {
+        await setPlacement(ctx, deviceId, {
+          floorId,
+          position: { x, y: 400 },
+          size: { width: 40, height: 40 },
+        });
+      }
+    });
+    // More placements than one transaction takes (`settlePages`), half at
+    // each socket so that each has room around it.
+    const count = 24;
+    const pcs = Array.from({ length: count }, (_, i) => ({
+      id: `device:desk-${i}`,
+      mac: `00:aa:bb:cc:00:${String(i).padStart(2, "0")}`,
+    }));
+    for (const { id, mac } of pcs) {
+      await admin.mutation(api.devices.create, {
+        siteId,
+        deviceId: id,
+        type: "pc",
+        identity: { name: id.replace("device:", ""), macs: [mac] },
+      });
+    }
+    librenms.state.fdb = pcs.map(({ mac }, i) => ({
+      port_id: i % 2 === 0 ? 101 : 102,
+      mac_address: mac.replaceAll(":", ""),
+    }));
+
+    expect((await cycle(admin, siteId)).message).toContain(
+      `${count} MAC vues (${count} passés en ligne, ${count} placés près de leur prise).`,
+    );
+    for (const { id } of pcs) {
+      expect(await statusOf(admin, id)).toBe("up");
+      expect(
+        (await admin.run(async (ctx) => await placementRow(ctx, id)))?.floorId,
+      ).toBe(floorId);
+    }
+  });
+
   it("holds a device seen at two new sockets about as recent, until a cycle tells", async () => {
     const { admin, siteId } = await siteWithLibreNMS();
     const buildingId = await admin.mutation(api.buildings.create, {
@@ -1765,6 +1848,131 @@ describe("the LibreNMS step", () => {
     ).toBeNull();
   });
 
+  /**
+   * A floor with the socket on it, a cycle started, and its sightings of the
+   * pc at the socket recorded, as if its action stopped right after.
+   */
+  const recordedOnly = async () => {
+    const site = await siteWithLibreNMS();
+    const { admin, siteId } = site;
+    const buildingId = await admin.mutation(api.buildings.create, {
+      siteId,
+      objectId: "building:settle",
+      name: "Bâtiment",
+    });
+    const floorId = await admin.mutation(api.floors.create, {
+      objectId: "floor:settle",
+      buildingId,
+      name: "RDC",
+    });
+    await admin.run(async (ctx) => {
+      await setPlacement(ctx, "device:socket", {
+        floorId,
+        position: { x: 400, y: 400 },
+        size: { width: 40, height: 40 },
+      });
+    });
+    await admin.mutation(api.collection.refresh, { siteId });
+    const cycleId = await admin.run(
+      async (ctx) =>
+        (await ctx.db.query("siteCycles").first())?.running?.cycleId,
+    );
+    if (!cycleId) throw new Error("expected a running cycle");
+    const recorded = await admin.mutation(
+      internal.librenmsCycle.recordSightings,
+      {
+        siteId,
+        cycleId,
+        baseUrl: LIBRENMS,
+        readSwitches: [{ switchId: "device:sw", status: "up" }],
+        links: [],
+        presence: [],
+        sightings: [
+          {
+            mac: PC,
+            portId: "port:device:sw:interface:1",
+            switchId: "device:sw",
+            socketId: "device:socket",
+          },
+        ],
+        socketSightings: [{ mac: PC, socketId: "device:socket" }],
+        tables: [],
+      },
+    );
+    expect(recorded?.pending).toHaveLength(1);
+    return { ...site, floorId };
+  };
+  const pcPlacement = async (admin: TestClient) =>
+    await admin.run(async (ctx) => await placementRow(ctx, "device:pc"));
+  const pagesLeft = async (admin: TestClient) =>
+    await admin.run(
+      async (ctx) => (await ctx.db.query("cycleSettlements").collect()).length,
+    );
+
+  it("settles what a cycle recorded but did not settle with the next read", async () => {
+    const { admin, floorId } = await recordedOnly();
+    expect(await pcPlacement(admin)).toBeNull();
+    expect(await statusOf(admin, "device:pc")).toBeNull();
+
+    // The cycle's action reads the switch again, sees nothing new, and
+    // settles what was left: the pc goes next to its socket and online.
+    await admin.finishAllScheduledFunctions(() => {});
+    expect((await pcPlacement(admin))?.floorId).toBe(floorId);
+    expect(await statusOf(admin, "device:pc")).toBe("up");
+    expect(await pagesLeft(admin)).toBe(0);
+  });
+
+  it("leaves a device where a person put it after its sightings were recorded", async () => {
+    const { admin, floorId } = await recordedOnly();
+    setSystemTime(new Date(Date.now() + 1_000));
+    const put = { x: 1000, y: 1000 };
+    await admin.run(async (ctx) => {
+      await setPlacement(ctx, "device:pc", {
+        floorId,
+        position: put,
+        size: { width: 80, height: 80 },
+      });
+      const row = await ctx.db
+        .query("devicePositions")
+        .withIndex("by_device", (q) => q.eq("deviceId", "device:pc"))
+        .unique();
+      if (row) await ctx.db.patch(row._id, { updatedAt: Date.now() });
+    });
+
+    await admin.finishAllScheduledFunctions(() => {});
+    expect((await pcPlacement(admin))?.position).toEqual(put);
+    // Nor is it located at the socket it was not moved to.
+    expect(
+      await admin.run(async (ctx) =>
+        (await ctx.db.query("deviceEvents").collect()).filter(
+          (event) => event.deviceId === "device:pc" && event.kind === "located",
+        ),
+      ),
+    ).toEqual([]);
+    expect(await pagesLeft(admin)).toBe(0);
+  });
+
+  it("drops what was decided from a LibreNMS the site no longer reads, or for a site since archived", async () => {
+    for (const change of ["moved", "archived"] as const) {
+      const { admin, siteId } = await recordedOnly();
+      await admin.run(async (ctx) => {
+        if (change === "moved") {
+          const row = await ctx.db.query("integrations").first();
+          if (row)
+            await ctx.db.patch(row._id, { baseUrl: "https://other.test" });
+        }
+      });
+      if (change === "archived") {
+        await admin.mutation(api.sites.setArchived, { siteId, archived: true });
+      }
+      await admin.action(internal.librenmsCycle.drainSettlements, { siteId });
+      expect(await pagesLeft(admin)).toBe(0);
+      expect(await sightings(admin)).toEqual([]);
+      expect(await pcPlacement(admin)).toBeNull();
+      expect(await statusOf(admin, "device:pc")).toBeNull();
+    }
+  });
+
   it("records nothing once LibreNMS was removed during the read", async () => {
     const { admin, siteId } = await siteWithLibreNMS();
     await admin.mutation(api.collection.refresh, { siteId });
@@ -1796,5 +2004,31 @@ describe("the LibreNMS step", () => {
     expect(await sightings(admin)).toEqual([]);
     expect(await statusOf(admin, "device:pc")).toBeNull();
     expect(await statusOf(admin, "device:sw")).toBeNull();
+  });
+});
+
+describe("paced", () => {
+  it("waits and writes again while the deployment refuses writes for their rate, and only then", async () => {
+    const waits: Array<number> = [];
+    const wait = (ms: number) => {
+      waits.push(ms);
+      return Promise.resolve();
+    };
+    let calls = 0;
+    const written = await paced(() => {
+      calls += 1;
+      return calls < 3
+        ? Promise.reject(
+            new Error('{"code":"TooManyWrites","message":"Too many writes"}'),
+          )
+        : Promise.resolve("written");
+    }, wait);
+    expect(written).toBe("written");
+    expect(waits).toEqual([1_000, 2_000]);
+
+    await expect(
+      paced(() => Promise.reject(new Error("Cet étage n'existe plus.")), wait),
+    ).rejects.toThrow("Cet étage n'existe plus.");
+    expect(waits).toHaveLength(2);
   });
 });

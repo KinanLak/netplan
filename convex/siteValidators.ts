@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { macSighting } from "./historyValidators";
 
 /** `IntegrationKind` from `src/sites/integrations.ts`. */
 export const integrationKind = v.union(
@@ -192,4 +193,81 @@ export const importedDevice = v.object({
   macs: v.array(v.string()),
   model: v.optional(v.string()),
   ip: v.optional(v.string()),
+});
+
+/**
+ * A write to a `macSightings` row a cycle decided, applied with its page
+ * (ADR 0049). `null` removes a field.
+ */
+export const sightingWrite = v.union(
+  v.object({
+    kind: v.literal("insert"),
+    mac: v.string(),
+    switchId: v.string(),
+    portId: v.string(),
+    socketId: v.optional(v.string()),
+    decided: v.optional(v.object({ socketId: v.optional(v.string()) })),
+    seenAt: v.number(),
+    misses: v.number(),
+    ownerId: v.optional(v.string()),
+  }),
+  v.object({
+    kind: v.literal("patch"),
+    rowId: v.id("macSightings"),
+    misses: v.number(),
+    ownerId: v.union(v.null(), v.string()),
+    /** Set when the cycle saw the MAC: where, and when. */
+    seen: v.optional(
+      v.object({
+        switchId: v.string(),
+        portId: v.string(),
+        socketId: v.union(v.null(), v.string()),
+        decided: v.union(
+          v.null(),
+          v.object({ socketId: v.optional(v.string()) }),
+        ),
+        seenAt: v.number(),
+      }),
+    ),
+  }),
+  v.object({ kind: v.literal("delete"), rowId: v.id("macSightings") }),
+);
+
+/** What a switch read sets on one of its ports; `null` clears it. */
+export const portWrite = v.object({
+  portId: v.id("ports"),
+  status: v.union(v.null(), v.literal("up"), v.literal("down")),
+  seen: v.union(v.null(), v.literal(true)),
+});
+
+/**
+ * What a collection cycle's sightings change for one device, decided when
+ * they are recorded and settled later, a page at a time (ADR 0049).
+ */
+export const settleItem = v.object({
+  deviceId: v.string(),
+  /** The socket to place it next to, and the floor it was on then. */
+  moveTo: v.optional(
+    v.object({ socketId: v.string(), from: v.union(v.null(), v.string()) }),
+  ),
+  /** Where it was seen, for its history. */
+  located: v.optional(
+    v.object({ sighting: macSighting, unlessLast: v.boolean() }),
+  ),
+  /** Its new status, and the presence event that comes with it. */
+  status: v.optional(
+    v.object({
+      observation: v.union(
+        v.null(),
+        v.object({ status: v.union(v.literal("up"), v.literal("down")) }),
+        v.object({ status: v.literal("stale"), lastSeenAt: v.number() }),
+      ),
+      presence: v.optional(
+        v.object({
+          kind: v.union(v.literal("online"), v.literal("offline")),
+          lastSeenAt: v.optional(v.number()),
+        }),
+      ),
+    }),
+  ),
 });

@@ -10,7 +10,12 @@ import type { Doc } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
 import { openConnection } from "./integrations";
 import { cycleOf, isRunning, LEASE_MS } from "./lib/cycles";
-import { collectFromLibreNMS, expireStaleReads } from "./librenmsCycle";
+import {
+  collectFromLibreNMS,
+  expireStaleReads,
+  hasPendingSettlements,
+  staleReadsOf,
+} from "./librenmsCycle";
 import { importFromNetBox } from "./netboxImport";
 import { schedulePush } from "./netboxPush";
 import { adminQuery, editorMutation, readerQuery } from "./lib/functions";
@@ -115,9 +120,33 @@ const begin = async (
   return running.startedAt;
 };
 
+/** Removes the statuses a site's old switch reads no longer vouch for. */
+export const expireSite = internalMutation({
+  args: { siteId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { siteId }) => {
+    const site = await ctx.db
+      .query("sites")
+      .withIndex("by_object_id", (q) => q.eq("objectId", siteId))
+      .unique();
+    const cycle = await cycleOf(ctx, siteId);
+    const now = Date.now();
+    if (
+      !site ||
+      !cycle ||
+      isRunning(cycle, now) ||
+      (await hasPendingSettlements(ctx, siteId))
+    ) {
+      return null;
+    }
+    await expireStaleReads(ctx, site, cycle, now);
+    return null;
+  },
+});
+
 /**
- * Run by the cron every minute: removes the statuses a read no longer
- * vouches for, and starts the cycle of each site that is due.
+ * Run by the cron every minute: has the statuses a read no longer vouches
+ * for removed, and starts the cycle of each site that is due.
  */
 export const startDue = internalMutation({
   args: {},
@@ -127,15 +156,44 @@ export const startDue = internalMutation({
     let started = 0;
     for (const site of await ctx.db.query("sites").collect()) {
       const cycle = await cycleOf(ctx, site.objectId);
+      const running = isRunning(cycle, now);
+      // Pages a cycle or an expiry decided and left (ADR 0049).
+      const pending = await hasPendingSettlements(ctx, site.objectId);
       // Statuses expire even while cycles are paused or off, since nothing
-      // keeps them true then (ADR 0025).
-      if (cycle) await expireStaleReads(ctx, site, cycle, now);
-      if (collectionPaused() || !site.automaticRefresh) continue;
-      if (site.archivedAt !== undefined) continue;
-      if (isRunning(cycle, now) || (cycle && cycle.nextRunAt > now)) continue;
-      if ((await enabledSources(ctx, site.objectId)).length === 0) continue;
-      await begin(ctx, site.objectId, cycle, false, now);
-      started += 1;
+      // keeps them true then (ADR 0025). Each site in a transaction of its
+      // own, which reads all of the site's sightings; never while a cycle
+      // runs or pages wait, which may still rewrite them.
+      if (
+        cycle &&
+        !running &&
+        !pending &&
+        staleReadsOf(site, cycle, now).size > 0
+      ) {
+        // A cycle due now starts at the next minute, once the expiry's
+        // pages are applied: it decides from what they write.
+        await ctx.scheduler.runAfter(0, internal.collection.expireSite, {
+          siteId: site.objectId,
+        });
+        continue;
+      }
+      const due =
+        !collectionPaused() &&
+        site.automaticRefresh &&
+        site.archivedAt === undefined &&
+        !running &&
+        !(cycle && cycle.nextRunAt > now) &&
+        (await enabledSources(ctx, site.objectId)).length > 0;
+      if (due) {
+        // Its action applies the pages left before it reads.
+        await begin(ctx, site.objectId, cycle, false, now);
+        started += 1;
+      } else if (pending && !running) {
+        await ctx.scheduler.runAfter(
+          0,
+          internal.librenmsCycle.drainSettlements,
+          { siteId: site.objectId },
+        );
+      }
     }
     return started;
   },

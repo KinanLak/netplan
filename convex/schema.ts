@@ -26,7 +26,10 @@ import {
   pushedValues,
   pushRun,
   runningCycle,
+  portWrite,
   runningPush,
+  settleItem,
+  sightingWrite,
   switchRead,
   unmappedRole,
 } from "./siteValidators";
@@ -140,6 +143,8 @@ export default defineSchema({
   })
     .index("by_object_id", ["objectId"])
     .index("by_site", ["siteId"])
+    // The cycle reads a site's pcs and endpoints, not its sockets and switches.
+    .index("by_site_type", ["siteId", "type"])
     .index("by_floor", ["placement.floorId"])
     .index("by_site_source", [
       "siteId",
@@ -214,6 +219,22 @@ export default defineSchema({
     // What a port table shows was seen on a switch port or behind a socket.
     .index("by_site_switch_port", ["siteId", "switchId", "portId"])
     .index("by_site_socket", ["siteId", "socketId"]),
+
+  // A collection cycle's writes left to apply, one page per row (ADR 0049):
+  // the cycle decides in one transaction, and pages of what it decided wait
+  // here until a transaction of their own applies them.
+  cycleSettlements: defineTable({
+    siteId: v.string(),
+    /** The LibreNMS the sightings were read from. */
+    baseUrl: v.string(),
+    /** When they were seen. */
+    at: v.number(),
+    /** What decided it: a cycle's read, or the expiry of old reads. */
+    from: v.union(v.literal("cycle"), v.literal("expiry")),
+    sightings: v.array(sightingWrite),
+    ports: v.array(portWrite),
+    items: v.array(settleItem),
+  }).index("by_site", ["siteId"]),
 
   // What the network observed of each pc and endpoint, kept 30 days (ADR
   // 0027): where it was first seen and seen again elsewhere, and when it went
