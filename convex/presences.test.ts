@@ -128,7 +128,7 @@ describe("presences", () => {
       return { row, expiresAt: lease.expiresAt };
     };
 
-    const arrived = await beat(0, floorA, false);
+    const arrived = await beat(0, floorA, true);
     expect(arrived.row.activeAt).toBeJustAfter(start);
     const heartbeat = await beat(2_000, floorA, false);
     // The row `list` reads stays as it was: no subscriber wakes up.
@@ -181,7 +181,7 @@ describe("presences", () => {
     expect(await pendingExpiries(t)).toHaveLength(3);
   });
 
-  it("gives a page to whoever signed in on it", async () => {
+  it("never removes another user's page that shares its clientId", async () => {
     const t = testBackend();
     const floorId = await freshFloor(t);
     const alice = await signedIn(t);
@@ -191,13 +191,51 @@ describe("presences", () => {
       await user.client.mutation(api.presences.updateOnlineUser, {
         clientId: "client:shared",
         floorId,
-        active: false,
+        active: true,
       });
     }
 
     const listed = await bob.client.query(api.presences.list, {});
-    expect(listed.map((p) => p.userId)).toEqual([bob.userId]);
-    expect(await leases(t)).toHaveLength(1);
+    expect(listed.map((p) => p.userId).toSorted()).toEqual(
+      [alice.userId, bob.userId].toSorted(),
+    );
+    expect(await leases(t)).toHaveLength(2);
+  });
+
+  it("brings back a page whose lease ran out behind the page its user is on", async () => {
+    const t = testBackend();
+    const floorA = await freshFloor(t);
+    const floorB = await freshFloor(t);
+    const alice = await signedIn(t);
+    const start = Date.now();
+    const beat = (clientId: string, floorId: string, active: boolean) =>
+      alice.client.mutation(api.presences.updateOnlineUser, {
+        clientId,
+        floorId,
+        active,
+      });
+
+    await beat("client:hidden", floorB, true);
+    setSystemTime(start + 1_000);
+    await beat("client:shown", floorA, true);
+
+    // The hidden tab is throttled past its lease and comes back later.
+    setSystemTime(start + PRESENCE_LEASE_MS + 2_000);
+    const [hidden] = (await rows(t)).filter(
+      (row) => row.clientId === "client:hidden",
+    );
+    await t.mutation(internal.presences.expire, { presenceId: hidden._id });
+    await beat("client:hidden", floorB, false);
+
+    const byClient = new Map(
+      (await alice.client.query(api.presences.list, {})).map((p) => [
+        p.clientId,
+        p.activeAt,
+      ]),
+    );
+    expect(byClient.get("client:hidden")).toBeLessThan(
+      byClient.get("client:shown") ?? 0,
+    );
   });
 
   it("removes only the caller's own page", async () => {
