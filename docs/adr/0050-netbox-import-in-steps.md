@@ -19,8 +19,8 @@ checks the cycle still holds the site and the settings are those NetBox was
 read with, and that writes at most 3,000 reads' and 10,000 writes' worth (a
 write to an existing document reads it):
 
-1. `apply` merges the devices and their MACs, reading the MACs of each
-   device it writes. Out of budget, it says so and the action calls it again; each
+1. `apply` merges the devices and their MACs, reading the MACs of a
+   device only when they change. Out of budget, it says so and the action calls it again; each
    call plans from what the base holds by then, so the devices written
    already need nothing more. The last call replaces the import reviews.
    Each call returns which device each NetBox device it went through now is.
@@ -42,8 +42,8 @@ write rate is tried again after a pause (`paced`, ADR 0049).
 ## Consequences
 
 - On a generated site of 6,063 devices, 9,024 ports and 3,000 cables, a
-  first import takes 10.4 s (one device step, 13 port steps, 3 cable steps,
-  the longest 1.5 s); an import that changes nothing takes 9.0 s.
+  first import takes 8.4 s (one device step, 13 port steps, 8 cable steps,
+  the longest 0.8 s); an import that changes nothing takes 4.8 s.
 - An action that stops between steps leaves the import half done. Each step
   decides from what the base holds, so the next import, fifteen minutes
   later, finishes it; until then a device may lack its ports or cables.
