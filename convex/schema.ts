@@ -359,6 +359,8 @@ export default defineSchema({
   })
     .index("by_object_id", ["objectId"])
     .index("by_device", ["deviceId"])
+    // The NetBox import reads a site's ports at once, not device by device.
+    .index("by_site", ["siteId"])
     .index("by_floor", ["floorId"])
     // A trace crosses a patch panel from a rear port back to its front one.
     .index("by_rear_port", ["rearPortId"]),

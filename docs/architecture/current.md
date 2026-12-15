@@ -179,8 +179,9 @@ stops every cycle on a server.
 
 - **NetBox** (`convex/netbox*.ts`, the merge in `src/sites/netboxImport.ts`):
   at most every 15 minutes, always on a manual run, the cycle reads the
-  devices of the mapped roles with their MACs, ports and cables, and one
-  mutation merges them into the inventory. A MAC or serial match without
+  devices of the mapped roles with their MACs, ports and cables, and merges
+  them into the inventory in steps: devices and MACs, then ports and cables
+  in batches, then the cables NetBox dropped (ADR 0050). A MAC or serial match without
   contradiction binds a manual device; a hostname-only match waits as an
   Éditeur suggestion, an ambiguous one as an admin conflict
   (`importReviews`), both settled from the inventory page. A device NetBox

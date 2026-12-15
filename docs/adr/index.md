@@ -59,3 +59,4 @@ record's Source section points to its questions in the
 - **[0047 — A map operation reads only around the places it touches, and a wall is at most one cell long](0047-map-operations-read-around-their-places.md)**
 - **[0048 — Ports and cable ends carry their device's floor, so a floor reads its cabling in three index reads](0048-cabling-carries-its-floor.md)**
 - **[0049 — A collection cycle decides in one transaction and writes what it decided in pages](0049-collection-cycle-settles-in-pages.md)**
+- **[0050 — A NetBox import merges devices, ports and cables in steps, each a transaction that reads the site at once](0050-netbox-import-in-steps.md)**

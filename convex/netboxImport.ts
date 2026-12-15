@@ -2,6 +2,7 @@
 // ADR 0023): the action reads NetBox, one mutation merges what it read into
 // the inventory, so a failure half-way changes nothing.
 import { v } from "convex/values";
+import type { Infer } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalMutation, internalQuery } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
@@ -14,11 +15,11 @@ import type { Source } from "./lib/integrationProbe";
 import {
   cableRow,
   cableRowAt,
-  floorOfDevice,
-  withCableFloors,
   deleteDeviceCabling,
+  floorOfDevice,
   portRowsOf,
 } from "./lib/ports";
+import { paced } from "./librenmsCycle";
 import {
   importedCable,
   importedDevice,
@@ -38,11 +39,7 @@ import {
   readNetBoxDevices,
   sameImport,
 } from "../src/sites/netboxImport";
-import type {
-  ImportedCable,
-  ImportedDevice,
-  ImportedPort,
-} from "../src/sites/netboxImport";
+import type { ImportedDevice } from "../src/sites/netboxImport";
 
 // NetBox changes when people edit it, which is rare next to what LibreNMS
 // sees, so an automatic cycle imports it at most this often.
@@ -136,21 +133,55 @@ export const importFromNetBox = async (
   ] = items;
 
   const imported = readNetBoxDevices(devices, interfaces, settings.roles);
-  const counts = await ctx.runMutation(internal.netboxImport.apply, {
-    siteId,
-    cycleId,
-    baseUrl,
-    settings,
-    devices: imported,
-    unmappedRoles: unmappedNetBoxRoles(devices, settings.roles),
-    ...readNetBoxCabling(imported, {
-      interfaces,
-      frontPorts,
-      rearPorts,
-      cables,
-    }),
+  const cabling = readNetBoxCabling(imported, {
+    interfaces,
+    frontPorts,
+    rearPorts,
+    cables,
   });
-  if (!counts) return { ok: true, message: "" };
+  // In steps, each a transaction of its own (ADR 0050): a first import of a
+  // large site writes more devices, ports and cables than one takes.
+  const step = { siteId, cycleId, baseUrl, settings };
+  const merged = await paced(() =>
+    ctx.runMutation(internal.netboxImport.apply, {
+      ...step,
+      devices: imported,
+    }),
+  );
+  if (!merged) return { ok: true, message: "" };
+  const portsOf = Map.groupBy(cabling.ports, (port) => port.deviceExternalId);
+  for (const batch of portBatches(merged.written, portsOf)) {
+    const held = await paced(() =>
+      ctx.runMutation(internal.netboxImport.applyPorts, {
+        ...step,
+        devices: batch,
+        ports: batch.flatMap(({ externalId }) => portsOf.get(externalId) ?? []),
+      }),
+    );
+    if (!held) return { ok: true, message: "" };
+  }
+  const kept: Array<string> = [];
+  let replacedCables = 0;
+  for (let start = 0; start < cabling.cables.length; start += CABLE_BATCH) {
+    const laid = await paced(() =>
+      ctx.runMutation(internal.netboxImport.applyCables, {
+        ...step,
+        cables: cabling.cables.slice(start, start + CABLE_BATCH),
+      }),
+    );
+    if (!laid) return { ok: true, message: "" };
+    kept.push(...laid.kept);
+    replacedCables += laid.replaced;
+  }
+  const finished = await paced(() =>
+    ctx.runMutation(internal.netboxImport.finishImport, {
+      ...step,
+      kept,
+      unmappedRoles: unmappedNetBoxRoles(devices, settings.roles),
+    }),
+  );
+  if (!finished) return { ok: true, message: "" };
+  const counts = { ...merged.counts, replacedCables };
   if (noRole && counts.missing === 0) {
     return {
       ok: true,
@@ -160,6 +191,39 @@ export const importFromNetBox = async (
   return { ok: true, message: importSummary(counts) };
 };
 
+/**
+ * What a step of the import writes at most: a write to an existing document
+ * reads it, and a transaction takes 4,096 reads and 16,000 writes.
+ */
+const PORT_BATCH = 2_000;
+const DEVICE_BATCH = 500;
+const CABLE_BATCH = 1_000;
+
+/** The written devices, in batches of at most so many devices and ports. */
+const portBatches = (
+  written: ReadonlyArray<{ externalId: string; deviceId: string }>,
+  portsOf: ReadonlyMap<string, ReadonlyArray<unknown>>,
+) => {
+  const batches: Array<Array<{ externalId: string; deviceId: string }>> = [];
+  let batch: Array<{ externalId: string; deviceId: string }> = [];
+  let ports = 0;
+  for (const device of written) {
+    const count = portsOf.get(device.externalId)?.length ?? 0;
+    if (
+      batch.length > 0 &&
+      (batch.length >= DEVICE_BATCH || ports + count > PORT_BATCH)
+    ) {
+      batches.push(batch);
+      batch = [];
+      ports = 0;
+    }
+    batch.push(device);
+    ports += count;
+  }
+  if (batch.length > 0) batches.push(batch);
+  return batches;
+};
+
 const importCounts = v.object({
   imported: v.number(),
   created: v.number(),
@@ -167,41 +231,68 @@ const importCounts = v.object({
   missing: v.number(),
   returned: v.number(),
   review: v.number(),
-  replacedCables: v.number(),
 });
 
-/** Merges an import into the inventory; `null` when it no longer applies. */
-export const apply = internalMutation({
+/** What every step of an import names, to check it still applies. */
+const importArgs = {
+  siteId: v.string(),
+  cycleId: v.string(),
+  baseUrl: v.string(),
+  settings: netboxSettings,
+};
+
+/**
+ * The cycle and the NetBox settings an import step works for, while the
+ * cycle still holds the site and the settings are those it read with; `null`
+ * once the admin changed what the site imports, since an import of other
+ * roles would remove devices the new mapping keeps.
+ */
+const heldImport = async (
+  ctx: QueryCtx,
   args: {
-    siteId: v.string(),
-    cycleId: v.string(),
-    baseUrl: v.string(),
-    settings: netboxSettings,
-    devices: v.array(importedDevice),
-    ports: v.array(importedPort),
-    cables: v.array(importedCable),
-    unmappedRoles: v.optional(v.array(unmappedRole)),
+    siteId: string;
+    cycleId: string;
+    baseUrl: string;
+    settings: Infer<typeof netboxSettings>;
   },
-  returns: v.union(v.null(), importCounts),
+) => {
+  const cycle = await cycleOf(ctx, args.siteId);
+  if (cycle?.running?.cycleId !== args.cycleId) return null;
+  const row = await ctx.db
+    .query("integrations")
+    .withIndex("by_site_kind", (q) =>
+      q.eq("siteId", args.siteId).eq("kind", "netbox"),
+    )
+    .unique();
+  if (
+    row?.baseUrl !== args.baseUrl ||
+    !row.netbox ||
+    !sameImport(row.netbox, args.settings)
+  ) {
+    return null;
+  }
+  return { cycle, netbox: row.netbox };
+};
+
+/**
+ * Merges an import's devices and their MACs into the inventory, the first
+ * of its steps (ADR 0050); `null` when it no longer applies. Returns which
+ * device each NetBox device is now, for the ports.
+ */
+export const apply = internalMutation({
+  args: { ...importArgs, devices: v.array(importedDevice) },
+  returns: v.union(
+    v.null(),
+    v.object({
+      counts: importCounts,
+      written: v.array(
+        v.object({ externalId: v.string(), deviceId: v.string() }),
+      ),
+    }),
+  ),
   handler: async (ctx, args) => {
     const { siteId, devices } = args;
-    const cycle = await cycleOf(ctx, siteId);
-    if (cycle?.running?.cycleId !== args.cycleId) return null;
-    const row = await ctx.db
-      .query("integrations")
-      .withIndex("by_site_kind", (q) =>
-        q.eq("siteId", siteId).eq("kind", "netbox"),
-      )
-      .unique();
-    // The admin changed what the site imports while NetBox was read: an
-    // import of other roles would remove devices the new mapping keeps.
-    if (
-      row?.baseUrl !== args.baseUrl ||
-      !row.netbox ||
-      !sameImport(row.netbox, args.settings)
-    ) {
-      return null;
-    }
+    if (!(await heldImport(ctx, args))) return null;
 
     const inventory = await ctx.db
       .query("devices")
@@ -227,6 +318,16 @@ export const apply = internalMutation({
     );
     const byId = new Map(inventory.map((device) => [device.objectId, device]));
     const now = Date.now();
+    // The site's MACs, read once rather than once per device: an import
+    // writes every device it brings, and a read each would pass the
+    // transaction's limit of 4,096 reads at a few thousand.
+    const macsOf = Map.groupBy(
+      await ctx.db
+        .query("deviceMacs")
+        .withIndex("by_site_mac", (q) => q.eq("siteId", siteId))
+        .collect(),
+      (row) => row.deviceId,
+    );
 
     // Nothing NetBox stops returning is deleted or released here: it stays
     // bound, absent since now, until NetBox returns it or the purge takes it
@@ -260,18 +361,20 @@ export const apply = internalMutation({
         macs: plan.macs.get(newDeviceKey(device)) ?? [],
       })),
     ];
+    const held = new Map<string, Set<string>>();
     for (const { deviceId, macs } of written) {
       const kept = new Set(macs);
-      for (const held of await macRowsOf(ctx, deviceId)) {
-        if (!kept.has(held.mac)) await ctx.db.delete(held._id);
+      const mine = new Set<string>();
+      for (const entry of macsOf.get(deviceId) ?? []) {
+        if (kept.has(entry.mac)) mine.add(entry.mac);
+        else await ctx.db.delete(entry._id);
       }
+      held.set(deviceId, mine);
     }
     for (const { deviceId, device, macs } of written) {
-      const held = new Set(
-        (await macRowsOf(ctx, deviceId)).map((entry) => entry.mac),
-      );
+      const mine = held.get(deviceId) ?? new Set<string>();
       for (const mac of macs) {
-        if (!held.has(mac)) {
+        if (!mine.has(mac)) {
           await ctx.db.insert("deviceMacs", { siteId, mac, deviceId });
         }
       }
@@ -296,49 +399,258 @@ export const apply = internalMutation({
         });
       }
     }
-
-    const portIds = await importPorts(ctx, siteId, written, args.ports);
-    const relinked = new Set(written.map((entry) => entry.deviceId));
-    const absent = new Set([
-      ...plan.missing,
-      ...inventory
-        .filter(
-          (device) =>
-            device.source?.missingSince !== undefined &&
-            !relinked.has(device.objectId),
-        )
-        .map((device) => device.objectId),
-    ]);
-    const replacedCables = await importCables(
-      ctx,
-      siteId,
-      portIds,
-      args.cables,
-      absent,
-      now,
-    );
     await replaceReviews(ctx, siteId, plan, now);
-    await ctx.db.patch(cycle._id, {
-      netboxImportedAt: now,
-      netboxUnmappedRoles: {
-        baseUrl: args.baseUrl,
-        netboxSiteId: row.netbox.site?.id ?? 0,
-        roles: args.unmappedRoles ?? [],
-      },
-    });
+
     const wasAbsent = (deviceId: string) =>
       byId.get(deviceId)?.source?.missingSince !== undefined;
     return {
-      imported: devices.length,
-      created: plan.create.length,
-      merged: plan.update.filter(
-        (entry) => entry.bind && !wasAbsent(entry.deviceId),
-      ).length,
-      missing: plan.missing.length,
-      returned: plan.update.filter((entry) => wasAbsent(entry.deviceId)).length,
-      review: plan.suggest.length + plan.conflict.length,
-      replacedCables,
+      counts: {
+        imported: devices.length,
+        created: plan.create.length,
+        merged: plan.update.filter(
+          (entry) => entry.bind && !wasAbsent(entry.deviceId),
+        ).length,
+        missing: plan.missing.length,
+        returned: plan.update.filter((entry) => wasAbsent(entry.deviceId))
+          .length,
+        review: plan.suggest.length + plan.conflict.length,
+      },
+      written: written.map(({ deviceId, device }) => ({
+        externalId: device.externalId,
+        deviceId,
+      })),
     };
+  },
+});
+
+/**
+ * Gives a batch of written devices NetBox's ports, the import's second step.
+ * A port that goes takes its cable with it. `false` once the import no
+ * longer applies.
+ */
+export const applyPorts = internalMutation({
+  args: {
+    ...importArgs,
+    devices: v.array(
+      v.object({ externalId: v.string(), deviceId: v.string() }),
+    ),
+    ports: v.array(importedPort),
+  },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    if (!(await heldImport(ctx, args))) return false;
+    const wantedBy = Map.groupBy(args.ports, (port) => port.deviceExternalId);
+    for (const { externalId, deviceId } of args.devices) {
+      const rows = await portRowsOf(ctx, deviceId);
+      const plan = planDevicePorts(
+        deviceId,
+        rows.map((row) => ({
+          id: row.objectId,
+          name: row.name,
+          kind: row.kind,
+          netboxId:
+            row.source?.integration === "netbox" ? row.source.externalId : null,
+        })),
+        wantedBy.get(externalId) ?? [],
+      );
+      const rowOf = new Map(rows.map((row) => [row.objectId, row]));
+      const floorId = await floorOfDevice(ctx, deviceId);
+      for (const portId of plan.remove) {
+        const cable = await cableRowAt(ctx, portId);
+        if (cable) await ctx.db.delete(cable._id);
+        const row = rowOf.get(portId);
+        if (row) await ctx.db.delete(row._id);
+      }
+      const idOf = new Map(
+        plan.ports.map(({ id, port }) => [port.externalId, id] as const),
+      );
+      for (const { id, port, order } of plan.ports) {
+        const fields = {
+          name: port.name,
+          kind: port.kind,
+          order,
+          rearPortId: port.rearExternalId && idOf.get(port.rearExternalId),
+          source: netbox(port.externalId),
+        };
+        const row = rowOf.get(id);
+        if (!row) {
+          await ctx.db.insert("ports", {
+            objectId: id,
+            siteId: args.siteId,
+            deviceId,
+            ...fields,
+            floorId,
+          });
+        } else if (
+          row.name !== fields.name ||
+          row.kind !== fields.kind ||
+          row.order !== fields.order ||
+          row.rearPortId !== fields.rearPortId ||
+          row.source?.externalId !== port.externalId
+        ) {
+          await ctx.db.patch(row._id, fields);
+        }
+      }
+    }
+    return true;
+  },
+});
+
+/**
+ * The site's ports NetBox brought, by their NetBox id, and its cables by
+ * port, each read as one range.
+ */
+const cablingOf = async (ctx: MutationCtx, siteId: string) => {
+  const [ports, cables] = await Promise.all([
+    ctx.db
+      .query("ports")
+      .withIndex("by_site", (q) => q.eq("siteId", siteId))
+      .collect(),
+    ctx.db
+      .query("cables")
+      .withIndex("by_site_source", (q) => q.eq("siteId", siteId))
+      .collect(),
+  ]);
+  const cableAt = new Map<string, Doc<"cables">>();
+  for (const cable of cables) {
+    cableAt.set(cable.aPortId, cable);
+    cableAt.set(cable.bPortId, cable);
+  }
+  return {
+    portOf: new Map(
+      ports.flatMap((port) =>
+        port.source?.integration === "netbox"
+          ? [[port.source.externalId, port] as const]
+          : [],
+      ),
+    ),
+    cableAt,
+    netboxCables: cables.filter(
+      (cable) => cable.source?.integration === "netbox",
+    ),
+  };
+};
+
+/**
+ * Lays a batch of NetBox's cables between the ports it placed, the third
+ * step. One NetBox lays on a port with a manual cable replaces it. Returns
+ * the NetBox cables it laid or kept, and how many manual ones it replaced;
+ * `null` once the import no longer applies.
+ */
+export const applyCables = internalMutation({
+  args: { ...importArgs, cables: v.array(importedCable) },
+  returns: v.union(
+    v.null(),
+    v.object({ kept: v.array(v.string()), replaced: v.number() }),
+  ),
+  handler: async (ctx, args) => {
+    if (!(await heldImport(ctx, args))) return null;
+    const { siteId } = args;
+    const now = Date.now();
+    const { portOf, cableAt, netboxCables } = await cablingOf(ctx, siteId);
+    const byId = new Map(
+      netboxCables.map((row) => [row.source?.externalId ?? "", row]),
+    );
+    const drop = async (cable: Doc<"cables">) => {
+      await ctx.db.delete(cable._id);
+      cableAt.delete(cable.aPortId);
+      cableAt.delete(cable.bPortId);
+      if (cable.source) byId.delete(cable.source.externalId);
+    };
+    const kept: Array<string> = [];
+    let replaced = 0;
+    for (const cable of args.cables) {
+      const a = portOf.get(cable.a);
+      const b = portOf.get(cable.b);
+      if (!a || !b) continue;
+      const row = byId.get(cable.externalId);
+      const ends = [a.objectId, b.objectId].sort().join(" ");
+      if (row && [row.aPortId, row.bPortId].sort().join(" ") === ends) {
+        kept.push(cable.externalId);
+        continue;
+      }
+      if (row) await drop(row);
+      for (const port of [a, b]) {
+        const other = cableAt.get(port.objectId);
+        if (!other) continue;
+        await drop(other);
+        if (!other.source) replaced += 1;
+      }
+      const fields = {
+        ...cableRow(
+          siteId,
+          {
+            id: `cable:${crypto.randomUUID()}`,
+            a: { deviceId: a.deviceId, portId: a.objectId },
+            b: { deviceId: b.deviceId, portId: b.objectId },
+          },
+          now,
+          IMPORTED_BY,
+        ),
+        source: netbox(cable.externalId),
+        // A port repeats its device's floor (ADR 0048).
+        aFloorId: a.floorId,
+        bFloorId: b.floorId,
+      };
+      const id = await ctx.db.insert("cables", fields);
+      const laid = { ...fields, _id: id, _creationTime: now };
+      cableAt.set(fields.aPortId, laid);
+      cableAt.set(fields.bPortId, laid);
+      byId.set(cable.externalId, laid);
+      kept.push(cable.externalId);
+    }
+    return { kept, replaced };
+  },
+});
+
+/**
+ * Ends an import: a NetBox cable it neither laid nor kept goes, unless it
+ * touches an absent device, which keeps its cabling until it comes back or
+ * is purged; then the import is dated. `false` once it no longer applies.
+ */
+export const finishImport = internalMutation({
+  args: {
+    ...importArgs,
+    kept: v.array(v.string()),
+    unmappedRoles: v.optional(v.array(unmappedRole)),
+  },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const held = await heldImport(ctx, args);
+    if (!held) return false;
+    const { siteId } = args;
+    const kept = new Set(args.kept);
+    const absent = new Set(
+      (
+        await ctx.db
+          .query("devices")
+          .withIndex("by_site_source", (q) =>
+            q.eq("siteId", siteId).eq("source.integration", "netbox"),
+          )
+          .collect()
+      )
+        .filter((device) => device.source?.missingSince !== undefined)
+        .map((device) => device.objectId),
+    );
+    for (const cable of await ctx.db
+      .query("cables")
+      .withIndex("by_site_source", (q) =>
+        q.eq("siteId", siteId).eq("source.integration", "netbox"),
+      )
+      .collect()) {
+      if (kept.has(cable.source?.externalId ?? "")) continue;
+      if (absent.has(cable.aDeviceId) || absent.has(cable.bDeviceId)) continue;
+      await ctx.db.delete(cable._id);
+    }
+    await ctx.db.patch(held.cycle._id, {
+      netboxImportedAt: Date.now(),
+      netboxUnmappedRoles: {
+        baseUrl: args.baseUrl,
+        netboxSiteId: held.netbox.site?.id ?? 0,
+        roles: args.unmappedRoles ?? [],
+      },
+    });
+    return true;
   },
 });
 
@@ -567,140 +879,6 @@ const unbindPorts = async (ctx: MutationCtx, deviceId: string) => {
   for (const port of await portRowsOf(ctx, deviceId)) {
     if (port.source) await ctx.db.patch(port._id, { source: undefined });
   }
-};
-
-/**
- * Gives each written device NetBox's ports, and returns where each NetBox
- * port now is. A port that goes takes its cable with it.
- */
-const importPorts = async (
-  ctx: MutationCtx,
-  siteId: string,
-  written: ReadonlyArray<{ deviceId: string; device: ImportedDevice }>,
-  ports: ReadonlyArray<ImportedPort>,
-) => {
-  const wantedBy = Map.groupBy(ports, (port) => port.deviceExternalId);
-  const located = new Map<string, { deviceId: string; portId: string }>();
-  for (const { deviceId, device } of written) {
-    const rows = await portRowsOf(ctx, deviceId);
-    const plan = planDevicePorts(
-      deviceId,
-      rows.map((row) => ({
-        id: row.objectId,
-        name: row.name,
-        kind: row.kind,
-        netboxId:
-          row.source?.integration === "netbox" ? row.source.externalId : null,
-      })),
-      wantedBy.get(device.externalId) ?? [],
-    );
-    const rowOf = new Map(rows.map((row) => [row.objectId, row]));
-    const floorId = await floorOfDevice(ctx, deviceId);
-    for (const portId of plan.remove) {
-      const cable = await cableRowAt(ctx, portId);
-      if (cable) await ctx.db.delete(cable._id);
-      const row = rowOf.get(portId);
-      if (row) await ctx.db.delete(row._id);
-    }
-    const idOf = new Map(
-      plan.ports.map(({ id, port }) => [port.externalId, id] as const),
-    );
-    for (const { id, port, order } of plan.ports) {
-      located.set(port.externalId, { deviceId, portId: id });
-      const fields = {
-        name: port.name,
-        kind: port.kind,
-        order,
-        rearPortId: port.rearExternalId && idOf.get(port.rearExternalId),
-        source: netbox(port.externalId),
-      };
-      const row = rowOf.get(id);
-      if (!row) {
-        await ctx.db.insert("ports", {
-          objectId: id,
-          siteId,
-          deviceId,
-          ...fields,
-          floorId,
-        });
-      } else if (
-        row.name !== fields.name ||
-        row.kind !== fields.kind ||
-        row.order !== fields.order ||
-        row.rearPortId !== fields.rearPortId ||
-        row.source?.externalId !== port.externalId
-      ) {
-        await ctx.db.patch(row._id, fields);
-      }
-    }
-  }
-  return located;
-};
-
-/**
- * Lays NetBox's cables between the ports it placed. A cable NetBox no longer
- * lists goes, unless it touches an absent device, which keeps its cabling
- * until it comes back or is purged; one NetBox lays on a port with a manual
- * cable replaces it.
- */
-const importCables = async (
-  ctx: MutationCtx,
-  siteId: string,
-  located: ReadonlyMap<string, { deviceId: string; portId: string }>,
-  cables: ReadonlyArray<ImportedCable>,
-  absent: ReadonlySet<string>,
-  now: number,
-) => {
-  const existing = await ctx.db
-    .query("cables")
-    .withIndex("by_site_source", (q) =>
-      q.eq("siteId", siteId).eq("source.integration", "netbox"),
-    )
-    .collect();
-  const byId = new Map(
-    existing.map((row) => [row.source?.externalId ?? "", row]),
-  );
-  const kept = new Set<string>();
-  let replaced = 0;
-  for (const cable of cables) {
-    const a = located.get(cable.a);
-    const b = located.get(cable.b);
-    if (!a || !b) continue;
-    const row = byId.get(cable.externalId);
-    const ends = [a.portId, b.portId].sort().join(" ");
-    if (row && [row.aPortId, row.bPortId].sort().join(" ") === ends) {
-      kept.add(cable.externalId);
-      continue;
-    }
-    if (row) await ctx.db.delete(row._id);
-    byId.delete(cable.externalId);
-    for (const portId of [a.portId, b.portId]) {
-      const other = await cableRowAt(ctx, portId);
-      if (!other) continue;
-      await ctx.db.delete(other._id);
-      if (other.source) byId.delete(other.source.externalId);
-      else replaced += 1;
-    }
-    await ctx.db.insert(
-      "cables",
-      await withCableFloors(ctx, {
-        ...cableRow(
-          siteId,
-          { id: `cable:${crypto.randomUUID()}`, a, b },
-          now,
-          IMPORTED_BY,
-        ),
-        source: netbox(cable.externalId),
-      }),
-    );
-    kept.add(cable.externalId);
-  }
-  for (const [externalId, row] of byId) {
-    if (kept.has(externalId)) continue;
-    if (absent.has(row.aDeviceId) || absent.has(row.bDeviceId)) continue;
-    await ctx.db.delete(row._id);
-  }
-  return replaced;
 };
 
 export const macRowsOf = async (ctx: MutationCtx, deviceId: string) =>
