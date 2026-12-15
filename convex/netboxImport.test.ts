@@ -545,6 +545,57 @@ describe("NetBox import", () => {
     expect(ports.filter((port) => port.source)).toEqual([]);
   });
 
+  it("brings more ports and cables than one transaction takes, and keeps them at the next import", async () => {
+    // Nine panels of 240 front ports, cabled two by two: more ports and
+    // cables than a step of the import writes (ADR 0050).
+    const panels = [20, 21, 22, 23, 24, 25, 26, 27, 28];
+    const frontPorts = panels.flatMap((panel, p) =>
+      Array.from({ length: 240 }, (_, i) => ({
+        id: 1_000 * (p + 1) + i,
+        device: { id: panel },
+        name: `F${i + 1}`,
+      })),
+    );
+    const lists = {
+      devices: panels.map((id) =>
+        device(id, `panel-${id}`, { role: { id: 5 } }),
+      ),
+      frontPorts,
+      cables: Array.from({ length: frontPorts.length / 2 }, (_, i) => ({
+        id: 10_000 + i,
+        a_terminations: [
+          { object_type: "dcim.frontport", object_id: frontPorts[2 * i]?.id },
+        ],
+        b_terminations: [
+          {
+            object_type: "dcim.frontport",
+            object_id: frontPorts[2 * i + 1]?.id,
+          },
+        ],
+      })),
+    };
+    const { t, admin, editor, siteId } = await importingSite(
+      netboxServing(lists),
+    );
+    const cableIds = async () =>
+      await t.run(async (ctx) =>
+        (await ctx.db.query("cables").collect()).map((cable) => cable._id),
+      );
+
+    await refresh(editor, siteId);
+    expect((await lastSteps(admin, siteId))?.[0]?.ok).toBe(true);
+    expect(
+      await t.run(
+        async (ctx) => (await ctx.db.query("ports").collect()).length,
+      ),
+    ).toBe(2_160);
+    const laid = await cableIds();
+    expect(laid).toHaveLength(1_080);
+
+    await refresh(editor, siteId);
+    expect((await cableIds()).toSorted()).toEqual(laid.toSorted());
+  });
+
   it("keeps an absent device with its MACs and cables, and links it again when NetBox returns it", async () => {
     const lists = {
       devices: [
@@ -710,8 +761,6 @@ describe("NetBox import", () => {
       baseUrl: NETBOX,
       settings: { site: { id: 7, name: "Siège" }, roles: [] },
       devices: [{ externalId: "1", type: "pc", name: "pc-1", macs: [] }],
-      ports: [],
-      cables: [],
     });
     expect(stale).toBeNull();
     expect(await inventory(editor, siteId)).toEqual([]);
