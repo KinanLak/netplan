@@ -951,6 +951,18 @@ describe("the LibreNMS step", () => {
     expect(await statusOf(admin, "device:sw")).toBe("stale");
   });
 
+  it("lets the statuses of an archived site expire", async () => {
+    setSystemTime(new Date("2026-10-16T08:00:00Z"));
+    const { admin, siteId, signIn } = await siteWithLibreNMS();
+    librenms.state.fdb = [{ port_id: 101, mac_address: PC }];
+    await cycle(admin, siteId);
+    expect(await statusOf(admin, "device:pc")).toBe("up");
+    await admin.mutation(api.sites.setArchived, { siteId, archived: true });
+    setSystemTime(new Date("2026-10-16T10:16:00Z"));
+    await tick(await signIn());
+    expect(await statusOf(admin, "device:pc")).toBe("stale");
+  });
+
   it("brings a device back with the status its read still vouches for", async () => {
     setSystemTime(new Date("2026-10-16T08:00:00Z"));
     const { admin, siteId, signIn } = await siteWithLibreNMS();

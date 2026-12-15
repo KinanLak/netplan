@@ -422,11 +422,18 @@ export const expireStaleReads = async (
   }
   // As many statuses and ports as the site has: applied in pages, by a
   // drain of its own.
-  const pages = await storePages(ctx, site.objectId, integration.baseUrl, now, {
-    sightings: [],
-    ports,
-    items,
-  });
+  const pages = await storePages(
+    ctx,
+    site.objectId,
+    integration.baseUrl,
+    now,
+    "expiry",
+    {
+      sightings: [],
+      ports,
+      items,
+    },
+  );
   if (pages.length > 0) {
     await ctx.scheduler.runAfter(0, internal.librenmsCycle.drainSettlements, {
       siteId: site.objectId,
@@ -933,7 +940,7 @@ export const recordSightings = internalMutation({
         ...(event && { presence: event }),
       };
     }
-    const pending = await storePages(ctx, siteId, baseUrl, now, {
+    const pending = await storePages(ctx, siteId, baseUrl, now, "cycle", {
       sightings: writes,
       ports: portWrites,
       items: [...work.values()],
@@ -968,18 +975,28 @@ const applyPage = async (ctx: MutationCtx, page: Doc<"cycleSettlements">) => {
     )
     .unique();
   if (integration?.baseUrl !== page.baseUrl) return settled;
-  // An archived site is not collected, nor written by what was collected.
+  // An archived site is not collected, nor written by what was collected;
+  // its statuses still expire (ADR 0033).
   const site = await ctx.db
     .query("sites")
     .withIndex("by_object_id", (q) => q.eq("objectId", page.siteId))
     .unique();
-  if (site?.archivedAt !== undefined) return settled;
+  if (site?.archivedAt !== undefined && page.from === "cycle") return settled;
   const { at } = page;
 
   for (const write of page.sightings) {
     if (write.kind === "insert") {
       const { kind: _, ...row } = write;
-      await ctx.db.insert("macSightings", { siteId: page.siteId, ...row });
+      // One row per MAC, should two decisions ever insert it.
+      const existing = await ctx.db
+        .query("macSightings")
+        .withIndex("by_site_mac", (q) =>
+          q.eq("siteId", page.siteId).eq("mac", row.mac),
+        )
+        .unique();
+      if (existing)
+        await ctx.db.replace(existing._id, { siteId: page.siteId, ...row });
+      else await ctx.db.insert("macSightings", { siteId: page.siteId, ...row });
       continue;
     }
     if (!(await ctx.db.get(write.rowId))) continue;
@@ -1110,12 +1127,12 @@ const applyPending = async (
       counts.online += settled.online;
       counts.offline += settled.offline;
     } catch (error) {
-      if (isRateRefusal(error)) break;
+      if (isRateRefusal(error)) return { ...counts, done: false };
       console.error("A collection page could not be applied", error);
       await ctx.runMutation(internal.librenmsCycle.dropSettlement, { pageId });
     }
   }
-  return counts;
+  return { ...counts, done: true };
 };
 
 /**
@@ -1186,6 +1203,7 @@ const storePages = async (
   siteId: string,
   baseUrl: string,
   at: number,
+  from: "cycle" | "expiry",
   content: PageContent,
 ) => {
   const pages: Array<PageContent> = [];
@@ -1217,7 +1235,13 @@ const storePages = async (
   const ids = [];
   for (const one of pages) {
     ids.push(
-      await ctx.db.insert("cycleSettlements", { siteId, baseUrl, at, ...one }),
+      await ctx.db.insert("cycleSettlements", {
+        siteId,
+        baseUrl,
+        at,
+        from,
+        ...one,
+      }),
     );
   }
   return ids;
@@ -1509,10 +1533,14 @@ export const collectFromLibreNMS = async (
   );
   // A page an earlier cycle decided and did not apply goes first: this
   // cycle decides from the rows it writes.
-  await applyPending(
+  const left = await applyPending(
     ctx,
     await ctx.runQuery(internal.librenmsCycle.pendingSettlements, { siteId }),
   );
+  // Deciding from rows those pages have yet to write would write them twice.
+  if (!left.done) {
+    return { ok: false, message: "Écritures en attente : collecte reportée." };
+  }
   const sightings = edgeSightings(fdb, matched, ports);
   const recorded = await paced(() =>
     ctx.runMutation(internal.librenmsCycle.recordSightings, {
@@ -1542,7 +1570,8 @@ export const collectFromLibreNMS = async (
       );
     }
   }
-  const counts = { ...seen, ...(await applyPending(ctx, pending)) };
+  const { done: _, ...settled } = await applyPending(ctx, pending);
+  const counts = { ...seen, ...settled };
   if (plan.devices.length === 0) {
     return { ok: true, message: "Aucun switch associé." };
   }

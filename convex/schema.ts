@@ -229,6 +229,8 @@ export default defineSchema({
     baseUrl: v.string(),
     /** When they were seen. */
     at: v.number(),
+    /** What decided it: a cycle's read, or the expiry of old reads. */
+    from: v.union(v.literal("cycle"), v.literal("expiry")),
     sightings: v.array(sightingWrite),
     ports: v.array(portWrite),
     items: v.array(settleItem),
