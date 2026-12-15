@@ -38,9 +38,12 @@ export function usePresence(floorId: FloorId | null): Array<ActivePresence> {
     // user is now, so their avatar follows them across tabs and devices in
     // the order they switched, not in the order their heartbeats fire.
     const publish = (active: boolean) => {
-      updateOnlineUser({ clientId, floorId, active }).catch(
-        ignoreHeartbeatFailure,
-      );
+      updateOnlineUser({
+        clientId,
+        floorId,
+        active,
+        visible: document.visibilityState === "visible",
+      }).catch(ignoreHeartbeatFailure);
     };
     const markActive = () => {
       if (document.visibilityState === "visible") publish(true);

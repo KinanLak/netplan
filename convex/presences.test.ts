@@ -61,11 +61,13 @@ describe("presences", () => {
       clientId: "client:alice",
       floorId: floorA,
       active: false,
+      visible: false,
     });
     await bob.client.mutation(api.presences.updateOnlineUser, {
       clientId: "client:bob",
       floorId: floorB,
       active: false,
+      visible: false,
     });
 
     const byUser = new Map(
@@ -99,6 +101,7 @@ describe("presences", () => {
         clientId,
         floorId,
         active: false,
+        visible: false,
       });
     }
 
@@ -122,6 +125,7 @@ describe("presences", () => {
         clientId: "client:tab",
         floorId,
         active,
+        visible: false,
       });
       const [row] = await rows(t);
       const [lease] = await leases(t);
@@ -155,6 +159,7 @@ describe("presences", () => {
         clientId,
         floorId,
         active: false,
+        visible: false,
       });
 
     await beat(alice.client, "client:alice");
@@ -192,6 +197,7 @@ describe("presences", () => {
         clientId: "client:shared",
         floorId,
         active: true,
+        visible: false,
       });
     }
 
@@ -202,17 +208,23 @@ describe("presences", () => {
     expect(await leases(t)).toHaveLength(2);
   });
 
-  it("brings back a page whose lease ran out behind the page its user is on", async () => {
+  it("brings back a page whose lease ran out behind the page its user is on, unless it is on screen", async () => {
     const t = testBackend();
     const floorA = await freshFloor(t);
     const floorB = await freshFloor(t);
     const alice = await signedIn(t);
     const start = Date.now();
-    const beat = (clientId: string, floorId: string, active: boolean) =>
+    const beat = (
+      clientId: string,
+      floorId: string,
+      active: boolean,
+      visible = false,
+    ) =>
       alice.client.mutation(api.presences.updateOnlineUser, {
         clientId,
         floorId,
         active,
+        visible,
       });
 
     await beat("client:hidden", floorB, true);
@@ -236,6 +248,24 @@ describe("presences", () => {
     expect(byClient.get("client:hidden")).toBeLessThan(
       byClient.get("client:shown") ?? 0,
     );
+
+    // The page on screen loses its network past its lease and reconnects.
+    setSystemTime(start + 2 * PRESENCE_LEASE_MS + 4_000);
+    const [shown] = (await rows(t)).filter(
+      (row) => row.clientId === "client:shown",
+    );
+    await t.mutation(internal.presences.expire, { presenceId: shown._id });
+    await beat("client:shown", floorA, false, true);
+
+    const reconnected = new Map(
+      (await alice.client.query(api.presences.list, {})).map((p) => [
+        p.clientId,
+        p.activeAt,
+      ]),
+    );
+    expect(reconnected.get("client:shown")).toBeGreaterThan(
+      reconnected.get("client:hidden") ?? 0,
+    );
   });
 
   it("removes only the caller's own page", async () => {
@@ -248,6 +278,7 @@ describe("presences", () => {
       clientId: "client:alice",
       floorId,
       active: false,
+      visible: false,
     });
     await bob.client.mutation(api.presences.remove, {
       clientId: "client:alice",
@@ -271,6 +302,7 @@ describe("presences", () => {
         clientId: "client:alice",
         floorId: "floor:missing",
         active: false,
+        visible: false,
       });
     } catch (error) {
       message = error instanceof Error ? error.message : String(error);
