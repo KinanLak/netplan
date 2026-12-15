@@ -7,7 +7,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu";
-import { useUnsavedPart } from "@/admin/unsaved";
+import { useUnsavedPage, useUnsavedPart } from "@/admin/unsaved";
 
 /** The parts of a site's page, in order, each an anchor of the page. */
 export const SITE_PARTS = [
@@ -34,6 +34,7 @@ export function SiteNav({
 }: {
   parts: ReadonlyArray<(typeof SITE_PARTS)[number]>;
 }) {
+  const unsaved = useUnsavedPage();
   return (
     <nav
       aria-label="Sections du site"
@@ -47,7 +48,10 @@ export function SiteNav({
               className: "w-full justify-between",
             })}
           >
-            Sections du site
+            <span className="flex items-center gap-1.5">
+              Sections du site
+              <UnsavedDot unsaved={unsaved} />
+            </span>
             <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.5} />
           </DropdownMenuTrigger>
           <DropdownMenuContent>
@@ -80,12 +84,17 @@ function SectionLabel({ id, label }: { id: SitePart; label: string }) {
   return (
     <>
       {label}
-      {unsaved ? (
-        <>
-          <span aria-hidden className="size-1.5 rounded-full bg-primary" />
-          <span className="sr-only">(modifications non enregistrées)</span>
-        </>
-      ) : null}
+      <UnsavedDot unsaved={unsaved} />
+    </>
+  );
+}
+
+function UnsavedDot({ unsaved }: { unsaved: boolean }) {
+  if (!unsaved) return null;
+  return (
+    <>
+      <span aria-hidden className="size-1.5 rounded-full bg-primary" />
+      <span className="sr-only">(modifications non enregistrées)</span>
     </>
   );
 }

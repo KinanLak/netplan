@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { ListPageSkeleton, ListSkeleton } from "@/components/loading-skeletons";
 import { Pending } from "@/components/pending";
 import { PageLayout, PageHeader } from "@/components/app-nav";
+import { CollectionFreshness } from "@/sites/CollectionFreshness";
 import { NoSite } from "@/components/no-site";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -98,7 +99,7 @@ export const Route = createFileRoute("/_authed/inventory")({
 function InventoryPage() {
   const { site } = useCurrentSite();
   return (
-    <PageLayout inventory>
+    <PageLayout wide scrollRestorationId="inventory-page">
       {site === undefined ? (
         <Pending>
           <ListSkeleton />
@@ -257,6 +258,8 @@ function SiteInventory({ site }: { site: SiteSummary }) {
           </Button>
         ) : null}
       </PageHeader>
+
+      <CollectionFreshness siteId={site.id} className="w-fit max-w-sm" />
 
       {canEdit ? <ImportReviews siteId={site.id} /> : null}
 

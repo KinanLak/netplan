@@ -37,7 +37,7 @@ export function MapSkeleton() {
 }
 
 /**
- * A list page's frame (inventory, history) before its code runs: the server
+ * A list page's frame (inventory, history, admin) before its code runs: the server
  * renders it, so a slow link shows the page's shape instead of white.
  */
 export function ListPageSkeleton() {

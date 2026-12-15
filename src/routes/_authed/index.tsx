@@ -296,6 +296,7 @@ function MapWorkspace({
       <MapSidebar />
 
       <SidebarInset className="relative">
+        <h1 className="sr-only">Plan</h1>
         <ReactFlowProvider>
           {/* One bar: the mode button, then the tools centred in what the
               drawer, the calque or the placing panel leaves, so nothing

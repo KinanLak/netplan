@@ -58,3 +58,4 @@ record's Source section points to its questions in the
 - **[0046 — Where a placed device stands lives in a row of its own, so a move rewrites no device](0046-device-positions-apart.md)**
 - **[0047 — A map operation reads only around the places it touches, and a wall is at most one cell long](0047-map-operations-read-around-their-places.md)**
 - **[0048 — Ports and cable ends carry their device's floor, so a floor reads its cabling in three index reads](0048-cabling-carries-its-floor.md)**
+- **[0049 — Every page shares one sidebar, which holds the pages; tabs only switch sections within a page](0049-one-sidebar-for-every-page.md)**

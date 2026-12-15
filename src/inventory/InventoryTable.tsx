@@ -320,7 +320,7 @@ function InventoryItem({
         if (row && highlighted) row.scrollIntoView({ block: "center" });
       }}
       className={cn(
-        "group/row cursor-pointer align-middle hover:bg-muted",
+        "group/row cursor-pointer align-middle transition-colors duration-700 hover:bg-muted",
         highlighted && "bg-accent",
       )}
       // The whole row opens the device's sheet (A96); its own buttons and

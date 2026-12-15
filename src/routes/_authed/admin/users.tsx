@@ -282,7 +282,7 @@ function UsersPage() {
         </div>
         <div hidden={view !== "settings"} className="space-y-6">
           {keycloak?.issuer ? <KeycloakSettings /> : null}
-          <TestMail />
+          <TestMail titled={Boolean(keycloak?.issuer)} />
         </div>
       </div>
       <InviteDialog open={inviting} onOpenChange={setInviting} />
@@ -803,7 +803,8 @@ function RoleMappingForm({
   );
 }
 
-function TestMail() {
+/** Titled when it shares its tab with Keycloak's settings. */
+function TestMail({ titled }: { titled: boolean }) {
   const send = useAction(api.users.sendTestMail);
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState<{ error: boolean; text: string }>();
@@ -826,6 +827,7 @@ function TestMail() {
       id="messagerie"
       className="space-y-2 not-first:border-t not-first:pt-6"
     >
+      {titled ? <h2 className="font-medium">Messagerie</h2> : null}
       <Button
         variant="outline"
         disabled={pending}

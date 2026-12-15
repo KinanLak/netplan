@@ -1,4 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
+import { useSidebar } from "@/components/ui/sidebar";
 import {
   Select,
   SelectContent,
@@ -19,6 +20,7 @@ const labelOf = (site: SiteSummary) =>
 export function SiteSwitcher() {
   const { sites, site } = useCurrentSite();
   const navigate = useNavigate();
+  const { setOpenMobile } = useSidebar();
   if (!sites || !site) return null;
   const choices = sites.filter(
     (other) => !other.archived || other.id === site.id,
@@ -43,7 +45,9 @@ export function SiteSwitcher() {
       }))}
       value={site.id}
       onValueChange={(siteId) => {
-        if (siteId) void navigate({ to: ".", search: { site: siteId } });
+        if (!siteId) return;
+        setOpenMobile(false);
+        void navigate({ to: ".", search: { site: siteId } });
       }}
     >
       <SelectTrigger aria-label="Site" className="w-full">

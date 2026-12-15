@@ -5,7 +5,7 @@ import {
   PackageIcon,
   WorkHistoryIcon,
 } from "@hugeicons/core-free-icons";
-import { Link, useParams } from "@tanstack/react-router";
+import { Link, useLinkProps, useParams } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { ADMIN_SECTIONS } from "@/admin/sections";
 import { buttonVariants } from "@/components/ui/button";
@@ -64,18 +64,15 @@ export function AppSidebar({
   const canEdit = useCanEdit();
   const { setOpenMobile, isMobile } = useSidebar();
   const close = () => setOpenMobile(false);
+  // The logo leads to the map without being a second "current page" there.
+  const logo = useLinkProps({ to: "/", search, onClick: close });
 
   return (
     <Sidebar className="border-r">
       <SidebarHeader className="h-16 flex-row items-center justify-between pr-3 pl-1">
-        <Link
-          to="/"
-          search={search}
-          onClick={close}
-          aria-label="Retour au plan"
-        >
+        <a {...logo} aria-current={undefined} aria-label="Retour au plan">
           <NetplanLogo size={28} />
-        </Link>
+        </a>
         <div className="flex items-center gap-1">
           <ModeToggle />
           {!children || isMobile ? (
@@ -141,10 +138,12 @@ export function AppSidebar({
         </nav>
         {children}
         <div className="mt-auto space-y-4">
-          {!admin && selected ? (
+          {/* The map's own place for it; the inventory shows it in its
+              header, where folding the sidebar cannot hide it (ADR 0026). */}
+          {children && selected ? (
             <CollectionFreshness
               siteId={selected.id}
-              withShortcut={Boolean(children)}
+              withShortcut
               className="px-2 text-xs text-muted-foreground [&>span]:mt-1"
             />
           ) : null}
@@ -186,11 +185,14 @@ export function AppSidebar({
 export function PageLayout({
   children,
   admin = false,
-  inventory = false,
+  wide = false,
+  scrollRestorationId,
 }: {
   children: ReactNode;
   admin?: boolean;
-  inventory?: boolean;
+  /** A table that needs the room, such as the inventory's. */
+  wide?: boolean;
+  scrollRestorationId?: string;
 }) {
   return (
     <SidebarProvider className="h-svh overflow-hidden">
@@ -198,13 +200,13 @@ export function PageLayout({
       <div className="flex min-w-0 flex-1 flex-col">
         <CollapsedNavigation admin={admin} />
         <main
-          data-scroll-restoration-id={inventory ? "inventory-page" : undefined}
+          data-scroll-restoration-id={scrollRestorationId}
           className="min-w-0 flex-1 overflow-y-auto"
         >
           <div
             className={cn(
               "mx-auto w-full p-4 md:p-8 lg:px-10",
-              inventory ? "max-w-[100rem]" : "max-w-7xl",
+              wide ? "max-w-[100rem]" : "max-w-7xl",
             )}
           >
             {children}
