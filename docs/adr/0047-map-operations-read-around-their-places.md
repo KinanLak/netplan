@@ -11,8 +11,8 @@ label of each floor an operation touched. Walls are one block per cell, so
 a large floor holds thousands: on a floor of 3,169 wall blocks and 582
 devices, moving one PC read 4,344 documents and took about 470 ms on the
 server. Reading the whole floor also put every one of its rows in the
-operation's read set, so two people editing different corners of a floor
-conflicted.
+operation's read set, so any write on that floor, a device's status from
+the collection cycle included, made it run again.
 
 - The operation names its devices, walls and labels; planning reads those
   by id, and their floors as before.
@@ -33,14 +33,20 @@ conflicted.
   unknown is read whole once by the next operation that places something
   there, which records it.
 - Devices the operation does not name are only in the way: planning keeps
-  where they stand and never loads their identity.
+  where they stand and never loads their identity. So planning no longer
+  reads a floor through `placedDevicesOn` (ADR 0046); `getFloorDevices` and
+  the cycle's placement next to a socket still do.
 
 ## Consequences
 
 - Moving a PC on that floor reads 22 documents and takes about 50 ms on the
   server; the round trip a person waits for went from about 500 ms to
   80 ms.
-- Operations on different parts of a floor no longer conflict.
+- A write elsewhere on the floor, such as a device's status, no longer
+  conflicts with an operation. Two operations on one floor still do,
+  through its `documentRevisions` row.
 - One very large device on a floor widens every region there for good.
-- The schema change ships without a migration: existing walls and
-  positions need their `row`.
+- The schema change ships without a migration, as Netplan has no
+  deployment to carry over: existing walls and positions would need their
+  `row`, and a wall longer than one cell, which the editor never drew,
+  would escape the collision checks.
