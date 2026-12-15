@@ -545,6 +545,139 @@ describe("NetBox import", () => {
     expect(ports.filter((port) => port.source)).toEqual([]);
   });
 
+  it("brings more ports and cables than one transaction takes, and keeps them at the next import", async () => {
+    // Nine panels of 240 front ports, cabled two by two: more ports and
+    // cables than a step of the import writes (ADR 0050).
+    const panels = [20, 21, 22, 23, 24, 25, 26, 27, 28];
+    const frontPorts = panels.flatMap((panel, p) =>
+      Array.from({ length: 240 }, (_, i) => ({
+        id: 1_000 * (p + 1) + i,
+        device: { id: panel },
+        name: `F${i + 1}`,
+      })),
+    );
+    const lists = {
+      devices: panels.map((id) =>
+        device(id, `panel-${id}`, { role: { id: 5 } }),
+      ),
+      frontPorts,
+      cables: Array.from({ length: frontPorts.length / 2 }, (_, i) => ({
+        id: 10_000 + i,
+        a_terminations: [
+          { object_type: "dcim.frontport", object_id: frontPorts[2 * i]?.id },
+        ],
+        b_terminations: [
+          {
+            object_type: "dcim.frontport",
+            object_id: frontPorts[2 * i + 1]?.id,
+          },
+        ],
+      })),
+    };
+    const { t, admin, editor, siteId } = await importingSite(
+      netboxServing(lists),
+    );
+    const cableIds = async () =>
+      await t.run(async (ctx) =>
+        (await ctx.db.query("cables").collect()).map((cable) => cable._id),
+      );
+
+    await refresh(editor, siteId);
+    expect((await lastSteps(admin, siteId))?.[0]?.ok).toBe(true);
+    expect(
+      await t.run(
+        async (ctx) => (await ctx.db.query("ports").collect()).length,
+      ),
+    ).toBe(2_160);
+    const laid = await cableIds();
+    expect(laid).toHaveLength(1_080);
+
+    await refresh(editor, siteId);
+    expect((await cableIds()).toSorted()).toEqual(laid.toSorted());
+    // Thousands of rows through the test backend take a few seconds.
+  }, 30_000);
+
+  it("cables a NetBox port where this import put it, not on an absent device that once had it", async () => {
+    const lists = {
+      devices: [
+        device(12, "pc-0012"),
+        device(13, "pc-0013"),
+        device(20, "panel-a", { role: { id: 5 } }),
+      ],
+      interfaces: [{ id: 10, device: { id: 12 }, name: "1" }],
+      frontPorts: [{ id: 30, device: { id: 20 }, name: "F1" }],
+      cables: [
+        {
+          id: 100,
+          a_terminations: [{ object_type: "dcim.interface", object_id: 10 }],
+          b_terminations: [{ object_type: "dcim.frontport", object_id: 30 }],
+        },
+      ],
+    };
+    const { t, editor, siteId } = await importingSite(netboxServing(lists));
+    const cabledTo = async () =>
+      await t.run(async (ctx) => {
+        const cable = await ctx.db.query("cables").first();
+        if (!cable) return null;
+        const pc = await ctx.db
+          .query("devices")
+          .withIndex("by_object_id", (q) => q.eq("objectId", cable.aDeviceId))
+          .unique();
+        return pc?.name;
+      });
+    await refresh(editor, siteId);
+    expect(await cabledTo()).toBe("pc-0012");
+
+    // The port moves to pc-0013 while pc-0012 leaves NetBox, then back.
+    const [first, second, panel] = lists.devices;
+    lists.devices = [second, panel];
+    lists.interfaces = [{ id: 10, device: { id: 13 }, name: "1" }];
+    await refresh(editor, siteId);
+    expect(await cabledTo()).toBe("pc-0013");
+    lists.devices = [first, panel];
+    lists.interfaces = [{ id: 10, device: { id: 12 }, name: "1" }];
+    await refresh(editor, siteId);
+    expect(await cabledTo()).toBe("pc-0012");
+  });
+
+  it("moves a MAC NetBox gives to another device, freed from the first before the second claims it", async () => {
+    const lists = {
+      devices: [device(12, "pc-0012"), device(13, "pc-0013")],
+      interfaces: [iface(12, MAC_A)],
+    };
+    const { t, editor, siteId } = await importingSite(netboxServing(lists));
+    await refresh(editor, siteId);
+    lists.interfaces = [iface(12, MAC_B), iface(13, MAC_A)];
+    await refresh(editor, siteId);
+
+    const owners = await t.run(async (ctx) => {
+      const names = new Map(
+        (await ctx.db.query("devices").collect()).map((row) => [
+          row.objectId,
+          { name: row.name, macs: row.macs },
+        ]),
+      );
+      return {
+        rows: (await ctx.db.query("deviceMacs").collect())
+          .map((row) => [row.mac, names.get(row.deviceId)?.name])
+          .toSorted(),
+        devices: [...names.values()].toSorted((a, b) =>
+          a.name.localeCompare(b.name),
+        ),
+      };
+    });
+    expect(owners.rows).toEqual(
+      [
+        [MAC_A, "pc-0013"],
+        [MAC_B, "pc-0012"],
+      ].toSorted(),
+    );
+    expect(owners.devices).toEqual([
+      { name: "pc-0012", macs: [MAC_B] },
+      { name: "pc-0013", macs: [MAC_A] },
+    ]);
+  });
+
   it("keeps an absent device with its MACs and cables, and links it again when NetBox returns it", async () => {
     const lists = {
       devices: [
@@ -710,8 +843,6 @@ describe("NetBox import", () => {
       baseUrl: NETBOX,
       settings: { site: { id: 7, name: "Siège" }, roles: [] },
       devices: [{ externalId: "1", type: "pc", name: "pc-1", macs: [] }],
-      ports: [],
-      cables: [],
     });
     expect(stale).toBeNull();
     expect(await inventory(editor, siteId)).toEqual([]);
