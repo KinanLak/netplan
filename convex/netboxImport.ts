@@ -476,9 +476,18 @@ export const apply = internalMutation({
     for (const { deviceId, macs } of written) {
       const kept = new Set(macs);
       const mine = new Set<string>();
-      // A device the import creates has no MAC yet.
-      if (!byId.has(deviceId)) {
+      // A device the import creates has no MAC yet, and one whose MACs stay
+      // the same holds them: its rows mirror `macs`, read only on a change.
+      const existing = byId.get(deviceId);
+      if (!existing) {
         held.set(deviceId, mine);
+        continue;
+      }
+      if (
+        existing.macs.length === kept.size &&
+        existing.macs.every((mac) => kept.has(mac))
+      ) {
+        held.set(deviceId, kept);
         continue;
       }
       if (!budget.take(1, 0)) return later();
