@@ -594,7 +594,8 @@ describe("NetBox import", () => {
 
     await refresh(editor, siteId);
     expect((await cableIds()).toSorted()).toEqual(laid.toSorted());
-  });
+    // Thousands of rows through the test backend take a few seconds.
+  }, 30_000);
 
   it("cables a NetBox port where this import put it, not on an absent device that once had it", async () => {
     const lists = {

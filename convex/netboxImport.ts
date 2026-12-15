@@ -263,8 +263,8 @@ export const importFromNetBox = async (
  */
 const PORT_BATCH = 2_000;
 const DEVICE_BATCH = 500;
-// A cable reads its NetBox row and the cables at both its ends.
-const CABLE_BATCH = 400;
+// A cable reads its NetBox row, its ports and the cables at both ends.
+const CABLE_BATCH = 300;
 const CABLE_PAGE = 2_000;
 const DROP_BATCH = 500;
 /** Calls of the device step past which an import is given up. */
@@ -475,32 +475,27 @@ export const apply = internalMutation({
     const held = new Map<string, Set<string>>();
     for (const { deviceId, macs } of written) {
       const kept = new Set(macs);
-      const mine = new Set<string>();
-      // A device the import creates has no MAC yet, and one whose MACs stay
-      // the same holds them: its rows mirror `macs`, read only on a change.
+      // A device's rows mirror its `macs`, so only a MAC it loses is read,
+      // to free it; a device the import creates has none yet.
       const existing = byId.get(deviceId);
-      if (!existing) {
-        held.set(deviceId, mine);
-        continue;
+      const before = existing?.macs ?? [];
+      const mine = before.filter((mac) => kept.has(mac));
+      held.set(deviceId, new Set(mine));
+      const lost = before.filter((mac) => !kept.has(mac));
+      if (!existing || lost.length === 0) continue;
+      if (!budget.take(2 * lost.length + 1, lost.length + 1)) return later();
+      for (const mac of lost) {
+        const row = await ctx.db
+          .query("deviceMacs")
+          .withIndex("by_site_mac", (q) =>
+            q.eq("siteId", siteId).eq("mac", mac),
+          )
+          .unique();
+        if (row?.deviceId === deviceId) await ctx.db.delete(row._id);
       }
-      if (
-        existing.macs.length === kept.size &&
-        existing.macs.every((mac) => kept.has(mac))
-      ) {
-        held.set(deviceId, kept);
-        continue;
-      }
-      if (!budget.take(1, 0)) return later();
-      for (const entry of await macRowsOf(ctx, deviceId)) {
-        if (kept.has(entry.mac)) {
-          mine.add(entry.mac);
-          continue;
-        }
-        // Freed in a call of its own before any is claimed again.
-        if (!budget.take(1, 1)) return later();
-        await ctx.db.delete(entry._id);
-      }
-      held.set(deviceId, mine);
+      // Freed now, and said so on the device, so that a later call need not
+      // look again: every call frees some before any MAC is claimed again.
+      await ctx.db.patch(existing._id, { macs: mine });
     }
     const through: Array<{ externalId: string; deviceId: string }> = [];
     let created = 0;
@@ -709,11 +704,21 @@ export const applyCables = internalMutation({
             .eq("source.externalId", cable.externalId),
         )
         .first();
-      const ends = [a.portId, b.portId].sort().join(" ");
-      if (row && [row.aPortId, row.bPortId].sort().join(" ") === ends) {
+      const pair = [a.portId, b.portId].sort().join(" ");
+      if (row && [row.aPortId, row.bPortId].sort().join(" ") === pair) {
         kept.push(cable.externalId);
         continue;
       }
+      // Each end's port as it is now: its floor may have moved since.
+      const [aPort, bPort] = await Promise.all(
+        [a, b].map((end) =>
+          ctx.db
+            .query("ports")
+            .withIndex("by_object_id", (q) => q.eq("objectId", end.portId))
+            .unique(),
+        ),
+      );
+      if (!aPort || !bPort) continue;
       if (row) await ctx.db.delete(row._id);
       for (const end of [a, b]) {
         const other = await cableRowAt(ctx, end.portId);
@@ -734,8 +739,8 @@ export const applyCables = internalMutation({
         ),
         source: netbox(cable.externalId),
         // A port is on its device's floor (ADR 0048).
-        aFloorId: a.floorId,
-        bFloorId: b.floorId,
+        aFloorId: aPort.floorId,
+        bFloorId: bPort.floorId,
       });
       kept.push(cable.externalId);
     }
