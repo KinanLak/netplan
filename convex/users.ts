@@ -116,7 +116,7 @@ const RESET_LINK = "reset-password:";
 
 /**
  * Every account, for the users page. Who is online comes from
- * `presences.list` instead: it changes at every heartbeat.
+ * `presences.list` instead: it changes whenever a page opens or closes.
  */
 export const list = adminQuery({
   args: {},

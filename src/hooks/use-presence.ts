@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useMutation, useQuery } from "convex/react";
 import type { FloorId } from "@/types/map";
 import { useIdentity } from "@/lib/identity";
@@ -7,10 +7,7 @@ import type { ActivePresence } from "@/lib/presence";
 import { useCurrentUser } from "@/hooks/use-current-user";
 import { isSessionLost } from "@/lib/login";
 import { api } from "../../convex/_generated/api";
-import { colorHueFor } from "../../convex/lib/presence";
-
-const HEARTBEAT_MS = 2_000;
-const STALE_TICK_MS = 1_000;
+import { PRESENCE_HEARTBEAT_MS, colorHueFor } from "../../convex/lib/presence";
 
 // A lost session is the signed-in layout's to handle, and the next
 // heartbeat replaces this one; anything else is worth reading.
@@ -20,24 +17,14 @@ const ignoreHeartbeatFailure = (error: unknown) => {
 
 /**
  * Publishes this page's presence for `floorId`, subscribes to every live
- * presence across the map, and returns one entry per user with stale rows
- * dropped. Mount this once (the sidebar) so a single heartbeat runs per tab.
+ * presence across the map, and returns one entry per user. Mount this once (the sidebar) so a single heartbeat runs per tab.
  */
 export function usePresence(floorId: FloorId | null): Array<ActivePresence> {
   const identity = useIdentity();
   const me = useCurrentUser();
   const updateOnlineUser = useMutation(api.presences.updateOnlineUser);
   const removePresence = useMutation(api.presences.remove);
-  const [now, setNow] = useState(() => Date.now());
   const presences = useQuery(api.presences.list) ?? [];
-
-  useEffect(() => {
-    const interval = window.setInterval(
-      () => setNow(Date.now()),
-      STALE_TICK_MS,
-    );
-    return () => window.clearInterval(interval);
-  }, []);
 
   useEffect(() => {
     if (!identity) return;
@@ -51,16 +38,22 @@ export function usePresence(floorId: FloorId | null): Array<ActivePresence> {
     // user is now, so their avatar follows them across tabs and devices in
     // the order they switched, not in the order their heartbeats fire.
     const publish = (active: boolean) => {
-      updateOnlineUser({ clientId, floorId, active }).catch(
-        ignoreHeartbeatFailure,
-      );
+      updateOnlineUser({
+        clientId,
+        floorId,
+        active,
+        visible: document.visibilityState === "visible",
+      }).catch(ignoreHeartbeatFailure);
     };
     const markActive = () => {
       if (document.visibilityState === "visible") publish(true);
     };
 
     publish(true);
-    const interval = window.setInterval(() => publish(false), HEARTBEAT_MS);
+    const interval = window.setInterval(
+      () => publish(false),
+      PRESENCE_HEARTBEAT_MS,
+    );
     window.addEventListener("focus", markActive);
     document.addEventListener("visibilitychange", markActive);
     return () => {
@@ -95,6 +88,5 @@ export function usePresence(floorId: FloorId | null): Array<ActivePresence> {
           floorId,
         }
       : null,
-    now,
   );
 }

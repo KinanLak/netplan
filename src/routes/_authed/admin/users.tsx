@@ -69,7 +69,7 @@ import { ageHint } from "@/lib/time";
 import { useCurrentUser } from "@/hooks/use-current-user";
 import { useFlash } from "@/hooks/use-flash";
 import { useNow } from "@/hooks/use-now";
-import { PRESENCE_STALE_AFTER_MS, activePresences } from "@/lib/presence";
+import { activePresences } from "@/lib/presence";
 import { ROLE_LABELS } from "@/lib/roles";
 import { Pending } from "@/components/pending";
 import { api } from "../../../../convex/_generated/api";
@@ -109,9 +109,10 @@ function UsersPage() {
   const presences = useQuery(api.presences.list);
   const keycloak = useQuery(api.authSettings.keycloak);
   const me = useCurrentUser();
-  const now = useNow(PRESENCE_STALE_AFTER_MS);
+  // Ages and invitation deadlines; presence needs no clock (ADR 0045).
+  const now = useNow(60_000);
   const online = new Set(
-    activePresences(presences ?? [], null, now).map(({ userId }) => userId),
+    activePresences(presences ?? [], null).map(({ userId }) => userId),
   );
   const [inviting, setInviting] = useState(false);
   const [filter, setFilter] = useState<UserFilter>(NO_FILTER);

@@ -54,3 +54,4 @@ record's Source section points to its questions in the
 - **[0042 — Where Portless is installed, the local instance opens by Portless names only, one label per worktree and service](0042-local-instance-opens-by-portless-name.md)**
 - **[0043 — The map renders only the devices in view, and below a zoom of 0.4 draws each as its outline, except where a cable path ends](0043-map-overview-outlines.md)**
 - **[0044 — Every public function finds its caller in one call into the auth component, and reads a Keycloak handover itself](0044-one-call-for-the-caller.md)**
+- **[0045 — A page's heartbeat renews a lease the presence list does not read, and the server drops a page whose lease ran out](0045-presence-renews-a-lease.md)**
