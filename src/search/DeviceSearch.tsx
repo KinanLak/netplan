@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { create } from "zustand";
@@ -37,6 +37,8 @@ export function DeviceSearch() {
   const { site, devices, locate } = useSiteDeviceLocator(isWanted);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
+  // Enter pressed before the devices arrived: the pick waits for them.
+  const awaitsDevices = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
 
@@ -60,6 +62,7 @@ export function DeviceSearch() {
   const close = () => {
     setQuery("");
     setActive(0);
+    awaitsDevices.current = false;
   };
 
   const pick = (device: SiteDevice) => {
@@ -75,6 +78,16 @@ export function DeviceSearch() {
     }
   };
 
+  const pickAwaited = useEffectEvent(() => {
+    awaitsDevices.current = false;
+    const device = shown.at(activeIndex);
+    if (device) pick(device);
+  });
+  const hasDevices = devices !== undefined;
+  useEffect(() => {
+    if (hasDevices && awaitsDevices.current) pickAwaited();
+  }, [hasDevices]);
+
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
@@ -85,6 +98,7 @@ export function DeviceSearch() {
     } else if (event.key === "Enter") {
       const device = shown.at(activeIndex);
       if (device) pick(device);
+      else if (!hasDevices && query.trim()) awaitsDevices.current = true;
     } else if (event.key === "Escape") {
       close();
       inputRef.current?.blur();
@@ -114,9 +128,13 @@ export function DeviceSearch() {
           spellCheck={false}
           value={query}
           onFocus={() => setIsWanted(true)}
+          onBlur={() => {
+            awaitsDevices.current = false;
+          }}
           onChange={(event) => {
             setQuery(event.target.value);
             setActive(0);
+            awaitsDevices.current = false;
           }}
           onKeyDown={onKeyDown}
           placeholder="Rechercher un équipement"
