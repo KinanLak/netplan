@@ -355,6 +355,12 @@ export const expireStaleReads = async (
   const staleAfter = staleAfterOf(site);
   const stale = staleReadsOf(site, cycle, now);
   if (stale.size === 0) return;
+  const next = reads.map((read): SwitchRead =>
+    stale.has(read.switchId) ? { ...read, expired: true } : read,
+  );
+  await ctx.db.patch(cycle._id, { switchReads: next });
+  // Without LibreNMS nothing rests on its reads any more: its release
+  // cleared them.
   const integration = await ctx.db
     .query("integrations")
     .withIndex("by_site_kind", (q) =>
@@ -362,10 +368,6 @@ export const expireStaleReads = async (
     )
     .unique();
   if (!integration) return;
-  const next = reads.map((read): SwitchRead =>
-    stale.has(read.switchId) ? { ...read, expired: true } : read,
-  );
-  await ctx.db.patch(cycle._id, { switchReads: next });
   const fresh = freshSwitches(next, now, staleAfter);
   const ports: Array<PortWrite> = [];
 
@@ -1029,7 +1031,9 @@ const applyPage = async (ctx: MutationCtx, page: Doc<"cycleSettlements">) => {
   for (const { deviceId, moveTo, located, status } of page.items) {
     let device = await deviceOf(ctx, deviceId);
     if (!device) continue;
-    const unchanged = device.updatedAt <= at;
+    // An expiry is applied before any later cycle decides, and the read it
+    // rests on is marked expired: nothing would expire the status again.
+    const unchanged = page.from === "expiry" || device.updatedAt <= at;
     // A device moved since is left where it is, and not located at the
     // socket the move was for: its history follows the map.
     const overtaken =
@@ -1109,9 +1113,9 @@ const isRateRefusal = (error: unknown) =>
 
 /**
  * Applies pages in order and counts what they did. A page the deployment
- * still refuses for its write rate stops the run and waits, with the rest,
- * for the cron's drain; a page that fails otherwise would fail every time,
- * so it is dropped rather than left to hold the site's collection up.
+ * still refuses, for its write rate or otherwise, stops the run and waits,
+ * with the rest, for the cron's drain; a page whose own code fails would
+ * fail every time, so it is dropped rather than left to hold the site up.
  */
 const applyPending = async (
   ctx: ActionCtx,
@@ -1127,7 +1131,11 @@ const applyPending = async (
       counts.online += settled.online;
       counts.offline += settled.offline;
     } catch (error) {
-      if (isRateRefusal(error)) return { ...counts, done: false };
+      // Only the page's own code failing fails every time; the backend
+      // refusing or failing is waited out like the write rate.
+      if (!String(error).includes("Uncaught")) {
+        return { ...counts, done: false };
+      }
       console.error("A collection page could not be applied", error);
       await ctx.runMutation(internal.librenmsCycle.dropSettlement, { pageId });
     }

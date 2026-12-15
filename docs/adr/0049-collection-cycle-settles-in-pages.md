@@ -31,10 +31,11 @@ rewriting a status per device and the facts of every port.
   expire, ADR 0033); releasing LibreNMS or deleting the site drops them
   all. A decision something overtook is left: a device placed, unplaced or
   moved since stays where it is and is not located at the socket it was not
-  moved to, a device changed since keeps its status until the next cycle,
-  and a row or port gone since is not brought back. A page that fails for
-  any reason but the write rate would fail every time: it is logged and
-  dropped rather than left to hold up the site.
+  moved to, a device changed since keeps a cycle's status until the next
+  cycle (an expiry's applies regardless: nothing would expire it again),
+  and a row or port gone since is not brought back. A page whose own code
+  fails would fail every time: it is logged and dropped rather than left to
+  hold up the site; one the backend refuses waits for the next drain.
 - The cycle's action applies the pages an earlier cycle left before it
   decides, since it decides from the rows they write; while the write rate
   still refuses one, the step stops there and reports it. Then it applies
