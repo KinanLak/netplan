@@ -640,6 +640,44 @@ describe("NetBox import", () => {
     expect(await cabledTo()).toBe("pc-0012");
   });
 
+  it("moves a MAC NetBox gives to another device, freed from the first before the second claims it", async () => {
+    const lists = {
+      devices: [device(12, "pc-0012"), device(13, "pc-0013")],
+      interfaces: [iface(12, MAC_A)],
+    };
+    const { t, editor, siteId } = await importingSite(netboxServing(lists));
+    await refresh(editor, siteId);
+    lists.interfaces = [iface(12, MAC_B), iface(13, MAC_A)];
+    await refresh(editor, siteId);
+
+    const owners = await t.run(async (ctx) => {
+      const names = new Map(
+        (await ctx.db.query("devices").collect()).map((row) => [
+          row.objectId,
+          { name: row.name, macs: row.macs },
+        ]),
+      );
+      return {
+        rows: (await ctx.db.query("deviceMacs").collect())
+          .map((row) => [row.mac, names.get(row.deviceId)?.name])
+          .toSorted(),
+        devices: [...names.values()].toSorted((a, b) =>
+          a.name.localeCompare(b.name),
+        ),
+      };
+    });
+    expect(owners.rows).toEqual(
+      [
+        [MAC_A, "pc-0013"],
+        [MAC_B, "pc-0012"],
+      ].toSorted(),
+    );
+    expect(owners.devices).toEqual([
+      { name: "pc-0012", macs: [MAC_B] },
+      { name: "pc-0013", macs: [MAC_A] },
+    ]);
+  });
+
   it("keeps an absent device with its MACs and cables, and links it again when NetBox returns it", async () => {
     const lists = {
       devices: [

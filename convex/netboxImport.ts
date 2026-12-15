@@ -425,14 +425,17 @@ export const apply = internalMutation({
 
     const budget = stepBudget();
     let missing = 0;
-    // Out of budget before any device is written: the next call goes on.
+    let created = 0;
+    let merged = 0;
+    let returned = 0;
+    // Out of budget while freeing MACs: the next call goes on.
     const later = () => ({
       counts: {
         imported: devices.length,
-        created: 0,
-        merged: 0,
+        created,
+        merged,
         missing,
-        returned: 0,
+        returned,
         review: plan.suggest.length + plan.conflict.length,
       },
       written: [],
@@ -472,8 +475,22 @@ export const apply = internalMutation({
         macs: plan.macs.get(newDeviceKey(device)) ?? [],
       })),
     ];
+    const wasAbsent = (deviceId: string) =>
+      byId.get(deviceId)?.source?.missingSince !== undefined;
+    const binds = new Set(
+      plan.update.filter((entry) => entry.bind).map((entry) => entry.deviceId),
+    );
+    // A device counts once, in the call that first writes it.
+    const counted = new Set<string>();
+    const count = (deviceId: string) => {
+      if (counted.has(deviceId)) return;
+      counted.add(deviceId);
+      if (!byId.has(deviceId)) created += 1;
+      else if (wasAbsent(deviceId)) returned += 1;
+      else if (binds.has(deviceId)) merged += 1;
+    };
     const held = new Map<string, Set<string>>();
-    for (const { deviceId, macs } of written) {
+    for (const { deviceId, device, macs } of written) {
       const kept = new Set(macs);
       // A device's rows mirror its `macs`, so only a MAC it loses is read,
       // to free it; a device the import creates has none yet.
@@ -493,19 +510,19 @@ export const apply = internalMutation({
           .unique();
         if (row?.deviceId === deviceId) await ctx.db.delete(row._id);
       }
-      // Freed now, and said so on the device, so that a later call need not
-      // look again: every call frees some before any MAC is claimed again.
-      await ctx.db.patch(existing._id, { macs: mine });
+      // Freed now, and said so on the device with the rest of what NetBox
+      // says of it, so that a later call need not look again and still finds
+      // the device a MAC it lost had bound: every call frees some before any
+      // MAC is claimed again.
+      await ctx.db.patch(existing._id, {
+        ...sourceFields(device, macs, now),
+        macs: mine,
+        updatedAt: now,
+        updatedBy: IMPORTED_BY,
+      });
+      count(deviceId);
     }
     const through: Array<{ externalId: string; deviceId: string }> = [];
-    let created = 0;
-    let merged = 0;
-    let returned = 0;
-    const wasAbsent = (deviceId: string) =>
-      byId.get(deviceId)?.source?.missingSince !== undefined;
-    const binds = new Set(
-      plan.update.filter((entry) => entry.bind).map((entry) => entry.deviceId),
-    );
     let done = true;
     for (const { deviceId, device, macs } of written) {
       const mine = held.get(deviceId) ?? new Set<string>();
@@ -519,9 +536,7 @@ export const apply = internalMutation({
         break;
       }
       through.push({ externalId: device.externalId, deviceId });
-      if (!existing) created += 1;
-      else if (wasAbsent(deviceId)) returned += 1;
-      else if (binds.has(deviceId)) merged += 1;
+      count(deviceId);
       for (const mac of claimed) {
         await ctx.db.insert("deviceMacs", { siteId, mac, deviceId });
       }
