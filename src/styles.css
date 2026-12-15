@@ -317,6 +317,16 @@ button:hover {
   cursor: s-resize !important;
 }
 
+/* A device's type on its outline (ADR 0043): its icon as a mask, painted
+   without an element of its own. Each type sets `--device-glyph`. */
+.device-glyph::after {
+  content: "";
+  position: absolute;
+  inset: 22%;
+  background-color: currentColor;
+  mask: var(--device-glyph) center / contain no-repeat;
+}
+
 /* Where a drawn cable meets a node (ADR 0029): a point, never a target. */
 .react-flow__handle.cable-handle {
   top: 50%;

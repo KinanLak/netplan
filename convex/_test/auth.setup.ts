@@ -14,6 +14,7 @@ const authModules: Record<string, () => Promise<Record<string, unknown>>> = {
     import("../betterAuth/_generated/api.js"),
   "./betterAuth/adapter.ts": () => import("../betterAuth/adapter"),
   "./betterAuth/schema.ts": () => import("../betterAuth/schema"),
+  "./betterAuth/session.ts": () => import("../betterAuth/session"),
 };
 
 export type TestBackend = TestConvex<typeof schema>;

@@ -13,7 +13,7 @@ import {
   customQuery,
 } from "convex-helpers/server/customFunctions";
 import { components, internal } from "../_generated/api";
-import { authComponent } from "../auth";
+import { isHandoverPending } from "../keycloakHandovers";
 import { hasRole, roleOf } from "./roles";
 import type { Role } from "./roles";
 
@@ -33,18 +33,26 @@ export type SessionLostReason = "expired" | "disabled";
 export async function getSignedInUser(
   ctx: QueryCtx | ActionCtx,
 ): Promise<SignedInUser | null> {
-  const doc = await authComponent.safeGetAuthUser(ctx);
+  // Every public function runs this first, and each call into a component
+  // or another function costs about what a short query does (ADR 0044):
+  // one call reads the session and its user, the handover is read here.
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity || typeof identity.sessionId !== "string") return null;
+  const doc = await ctx.runQuery(components.betterAuth.session.userOfSession, {
+    sessionId: identity.sessionId,
+    userId: identity.subject,
+  });
   if (!doc || doc.banned === true) return null;
   // An account waiting for Keycloak has no session left; one opened by a
   // password sign-in that was already checking its hash at the handover
   // must not work either (ADR 0036).
-  if (
-    await ctx.runQuery(internal.keycloakHandovers.isPending, {
-      userId: doc._id,
-    })
-  ) {
-    return null;
-  }
+  const isPending =
+    "db" in ctx
+      ? await isHandoverPending(ctx, doc._id)
+      : await ctx.runQuery(internal.keycloakHandovers.isPending, {
+          userId: doc._id,
+        });
+  if (isPending) return null;
   return {
     id: doc._id,
     name: doc.name,

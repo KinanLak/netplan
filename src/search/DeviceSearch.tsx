@@ -32,7 +32,9 @@ export const useDeviceSearchFocus = create<{
  * drawer; one on no floor leads to the inventory.
  */
 export function DeviceSearch() {
-  const { site, devices, locate } = useSiteDeviceLocator();
+  // Asked for from the first focus, and kept, so the next search is ready.
+  const [isWanted, setIsWanted] = useState(false);
+  const { site, devices, locate } = useSiteDeviceLocator(isWanted);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -111,6 +113,7 @@ export function DeviceSearch() {
           autoComplete="off"
           spellCheck={false}
           value={query}
+          onFocus={() => setIsWanted(true)}
           onChange={(event) => {
             setQuery(event.target.value);
             setActive(0);
