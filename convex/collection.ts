@@ -130,7 +130,16 @@ export const expireSite = internalMutation({
       .withIndex("by_object_id", (q) => q.eq("objectId", siteId))
       .unique();
     const cycle = await cycleOf(ctx, siteId);
-    if (site && cycle) await expireStaleReads(ctx, site, cycle, Date.now());
+    const now = Date.now();
+    if (
+      !site ||
+      !cycle ||
+      isRunning(cycle, now) ||
+      (await hasPendingSettlements(ctx, siteId))
+    ) {
+      return null;
+    }
+    await expireStaleReads(ctx, site, cycle, now);
     return null;
   },
 });
@@ -147,28 +156,44 @@ export const startDue = internalMutation({
     let started = 0;
     for (const site of await ctx.db.query("sites").collect()) {
       const cycle = await cycleOf(ctx, site.objectId);
+      const running = isRunning(cycle, now);
+      // Pages a cycle or an expiry decided and left (ADR 0049).
+      const pending = await hasPendingSettlements(ctx, site.objectId);
       // Statuses expire even while cycles are paused or off, since nothing
       // keeps them true then (ADR 0025). Each site in a transaction of its
-      // own: it reads all of the site's sightings.
-      if (cycle && staleReadsOf(site, cycle, now).size > 0) {
+      // own, which reads all of the site's sightings; never while a cycle
+      // runs or pages wait, which may still rewrite them.
+      if (
+        cycle &&
+        !running &&
+        !pending &&
+        staleReadsOf(site, cycle, now).size > 0
+      ) {
+        // A cycle due now starts at the next minute, once the expiry's
+        // pages are applied: it decides from what they write.
         await ctx.scheduler.runAfter(0, internal.collection.expireSite, {
           siteId: site.objectId,
         });
-      } else if (await hasPendingSettlements(ctx, site.objectId)) {
-        // Pages a drain or an action left, refused for the write rate or
-        // stopped midway, are applied again (ADR 0049).
+        continue;
+      }
+      const due =
+        !collectionPaused() &&
+        site.automaticRefresh &&
+        site.archivedAt === undefined &&
+        !running &&
+        !(cycle && cycle.nextRunAt > now) &&
+        (await enabledSources(ctx, site.objectId)).length > 0;
+      if (due) {
+        // Its action applies the pages left before it reads.
+        await begin(ctx, site.objectId, cycle, false, now);
+        started += 1;
+      } else if (pending && !running) {
         await ctx.scheduler.runAfter(
           0,
           internal.librenmsCycle.drainSettlements,
           { siteId: site.objectId },
         );
       }
-      if (collectionPaused() || !site.automaticRefresh) continue;
-      if (site.archivedAt !== undefined) continue;
-      if (isRunning(cycle, now) || (cycle && cycle.nextRunAt > now)) continue;
-      if ((await enabledSources(ctx, site.objectId)).length === 0) continue;
-      await begin(ctx, site.objectId, cycle, false, now);
-      started += 1;
     }
     return started;
   },

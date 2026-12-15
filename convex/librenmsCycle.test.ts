@@ -1929,7 +1929,36 @@ describe("the LibreNMS step", () => {
 
     await admin.finishAllScheduledFunctions(() => {});
     expect((await pcPlacement(admin))?.position).toEqual(put);
+    // Nor is it located at the socket it was not moved to.
+    expect(
+      await admin.run(async (ctx) =>
+        (await ctx.db.query("deviceEvents").collect()).filter(
+          (event) => event.deviceId === "device:pc" && event.kind === "located",
+        ),
+      ),
+    ).toEqual([]);
     expect(await pagesLeft(admin)).toBe(0);
+  });
+
+  it("drops what was decided from a LibreNMS the site no longer reads, or for a site since archived", async () => {
+    for (const change of ["moved", "archived"] as const) {
+      const { admin, siteId } = await recordedOnly();
+      await admin.run(async (ctx) => {
+        if (change === "moved") {
+          const row = await ctx.db.query("integrations").first();
+          if (row)
+            await ctx.db.patch(row._id, { baseUrl: "https://other.test" });
+        }
+      });
+      if (change === "archived") {
+        await admin.mutation(api.sites.setArchived, { siteId, archived: true });
+      }
+      await admin.action(internal.librenmsCycle.drainSettlements, { siteId });
+      expect(await pagesLeft(admin)).toBe(0);
+      expect(await sightings(admin)).toEqual([]);
+      expect(await pcPlacement(admin)).toBeNull();
+      expect(await statusOf(admin, "device:pc")).toBeNull();
+    }
   });
 
   it("records nothing once LibreNMS was removed during the read", async () => {

@@ -7,8 +7,12 @@
 import { v } from "convex/values";
 import type { Infer } from "convex/values";
 import { internal } from "./_generated/api";
-import { internalMutation, internalQuery } from "./_generated/server";
-import type { Doc } from "./_generated/dataModel";
+import {
+  internalAction,
+  internalMutation,
+  internalQuery,
+} from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
 import { cycleOf } from "./lib/cycles";
 import { positionOf } from "./lib/devicePositions";
@@ -351,6 +355,13 @@ export const expireStaleReads = async (
   const staleAfter = staleAfterOf(site);
   const stale = staleReadsOf(site, cycle, now);
   if (stale.size === 0) return;
+  const integration = await ctx.db
+    .query("integrations")
+    .withIndex("by_site_kind", (q) =>
+      q.eq("siteId", site.objectId).eq("kind", "librenms"),
+    )
+    .unique();
+  if (!integration) return;
   const next = reads.map((read): SwitchRead =>
     stale.has(read.switchId) ? { ...read, expired: true } : read,
   );
@@ -411,13 +422,6 @@ export const expireStaleReads = async (
   }
   // As many statuses and ports as the site has: applied in pages, by a
   // drain of its own.
-  const integration = await ctx.db
-    .query("integrations")
-    .withIndex("by_site_kind", (q) =>
-      q.eq("siteId", site.objectId).eq("kind", "librenms"),
-    )
-    .unique();
-  if (!integration) return;
   const pages = await storePages(ctx, site.objectId, integration.baseUrl, now, {
     sightings: [],
     ports,
@@ -964,6 +968,12 @@ const applyPage = async (ctx: MutationCtx, page: Doc<"cycleSettlements">) => {
     )
     .unique();
   if (integration?.baseUrl !== page.baseUrl) return settled;
+  // An archived site is not collected, nor written by what was collected.
+  const site = await ctx.db
+    .query("sites")
+    .withIndex("by_object_id", (q) => q.eq("objectId", page.siteId))
+    .unique();
+  if (site?.archivedAt !== undefined) return settled;
   const { at } = page;
 
   for (const write of page.sightings) {
@@ -1003,16 +1013,21 @@ const applyPage = async (ctx: MutationCtx, page: Doc<"cycleSettlements">) => {
     let device = await deviceOf(ctx, deviceId);
     if (!device) continue;
     const unchanged = device.updatedAt <= at;
+    // A device moved since is left where it is, and not located at the
+    // socket the move was for: its history follows the map.
+    const overtaken =
+      moveTo !== undefined &&
+      ((device.placement?.floorId ?? null) !== moveTo.from ||
+        ((await positionOf(ctx, deviceId))?.updatedAt ?? 0) > at);
     if (
       moveTo &&
-      (device.placement?.floorId ?? null) === moveTo.from &&
-      ((await positionOf(ctx, deviceId))?.updatedAt ?? 0) <= at &&
+      !overtaken &&
       (await placeNextTo(ctx, device, moveTo.socketId))
     ) {
       settled.placed += 1;
       device = (await deviceOf(ctx, deviceId)) ?? device;
     }
-    if (located) {
+    if (located && !overtaken) {
       await recordLocated(ctx, device, await placeOf(located.sighting), at, {
         unlessLast: located.unlessLast,
       });
@@ -1062,27 +1077,61 @@ export const pendingSettlements = internalQuery({
     (await pagesOfSite(ctx, siteId).collect()).map((page) => page._id),
 });
 
-const DRAIN_PAUSE_MS = 250;
+/** Drops a page that cannot be applied, so it holds nothing up. */
+export const dropSettlement = internalMutation({
+  args: { pageId: v.id("cycleSettlements") },
+  returns: v.null(),
+  handler: async (ctx, { pageId }) => {
+    if (await ctx.db.get(pageId)) await ctx.db.delete(pageId);
+    return null;
+  },
+});
+
+const isRateRefusal = (error: unknown) =>
+  String(error).includes("TooManyWrites");
 
 /**
- * Applies a site's oldest page, and comes back while pages remain: how the
- * pages of an expiry, which no action follows, are applied.
+ * Applies pages in order and counts what they did. A page the deployment
+ * still refuses for its write rate stops the run and waits, with the rest,
+ * for the cron's drain; a page that fails otherwise would fail every time,
+ * so it is dropped rather than left to hold the site's collection up.
  */
-export const drainSettlements = internalMutation({
+const applyPending = async (
+  ctx: ActionCtx,
+  pageIds: ReadonlyArray<Id<"cycleSettlements">>,
+) => {
+  const counts = { placed: 0, online: 0, offline: 0 };
+  for (const pageId of pageIds) {
+    try {
+      const settled = await paced(() =>
+        ctx.runMutation(internal.librenmsCycle.settleSightings, { pageId }),
+      );
+      counts.placed += settled.placed;
+      counts.online += settled.online;
+      counts.offline += settled.offline;
+    } catch (error) {
+      if (isRateRefusal(error)) break;
+      console.error("A collection page could not be applied", error);
+      await ctx.runMutation(internal.librenmsCycle.dropSettlement, { pageId });
+    }
+  }
+  return counts;
+};
+
+/**
+ * Applies a site's pages while no cycle runs there: those of an expiry,
+ * which no action follows, and those an action left.
+ */
+export const drainSettlements = internalAction({
   args: { siteId: v.string() },
   returns: v.null(),
   handler: async (ctx, { siteId }) => {
-    const pages = await pagesOfSite(ctx, siteId).take(2);
-    const page = pages.at(0);
-    if (page) await applyPage(ctx, page);
-    // A beat between pages leaves room under the deployment's write rate.
-    if (pages.length > 1) {
-      await ctx.scheduler.runAfter(
-        DRAIN_PAUSE_MS,
-        internal.librenmsCycle.drainSettlements,
-        { siteId },
-      );
-    }
+    await applyPending(
+      ctx,
+      await ctx.runQuery(internal.librenmsCycle.pendingSettlements, {
+        siteId,
+      }),
+    );
     return null;
   },
 });
@@ -1100,10 +1149,7 @@ export const paced = async <T>(
     try {
       return await write();
     } catch (error) {
-      if (
-        attempt >= WRITE_ATTEMPTS ||
-        !String(error).includes("TooManyWrites")
-      ) {
+      if (attempt >= WRITE_ATTEMPTS || !isRateRefusal(error)) {
         throw error;
       }
       await wait(attempt * 1_000);
@@ -1463,14 +1509,10 @@ export const collectFromLibreNMS = async (
   );
   // A page an earlier cycle decided and did not apply goes first: this
   // cycle decides from the rows it writes.
-  for (const pageId of await ctx.runQuery(
-    internal.librenmsCycle.pendingSettlements,
-    { siteId },
-  )) {
-    await paced(() =>
-      ctx.runMutation(internal.librenmsCycle.settleSightings, { pageId }),
-    );
-  }
+  await applyPending(
+    ctx,
+    await ctx.runQuery(internal.librenmsCycle.pendingSettlements, { siteId }),
+  );
   const sightings = edgeSightings(fdb, matched, ports);
   const recorded = await paced(() =>
     ctx.runMutation(internal.librenmsCycle.recordSightings, {
@@ -1500,15 +1542,7 @@ export const collectFromLibreNMS = async (
       );
     }
   }
-  const counts = { ...seen, placed: 0, online: 0, offline: 0 };
-  for (const pageId of pending) {
-    const settled = await paced(() =>
-      ctx.runMutation(internal.librenmsCycle.settleSightings, { pageId }),
-    );
-    counts.placed += settled.placed;
-    counts.online += settled.online;
-    counts.offline += settled.offline;
-  }
+  const counts = { ...seen, ...(await applyPending(ctx, pending)) };
   if (plan.devices.length === 0) {
     return { ok: true, message: "Aucun switch associé." };
   }

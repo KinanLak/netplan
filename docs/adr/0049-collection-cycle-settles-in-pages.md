@@ -26,23 +26,28 @@ rewriting a status per device and the facts of every port.
   event, it stores as pages in `cycleSettlements`, each holding at most
   2,000 reads' worth of writes (a placement counts 100).
 - `applyPage` writes a page and deletes it, in a transaction of its own. A
-  page decided from a LibreNMS the site no longer reads is dropped; releasing
-  LibreNMS or deleting the site drops them all. A decision something overtook
-  is left: a device placed, unplaced or moved since stays where it is, a
-  device changed since keeps its status until the next cycle, and a row or
-  port gone since is not brought back.
+  page decided from a LibreNMS the site no longer reads, or for a site since
+  archived, is dropped; releasing LibreNMS or deleting the site drops them
+  all. A decision something overtook is left: a device placed, unplaced or
+  moved since stays where it is and is not located at the socket it was not
+  moved to, a device changed since keeps its status until the next cycle,
+  and a row or port gone since is not brought back. A page that fails for
+  any reason but the write rate would fail every time: it is logged and
+  dropped rather than left to hold up the site.
 - The cycle's action applies the pages an earlier cycle left before it
   decides, since it decides from the rows they write, then its own once the
   history snapshot is written. The counts the step reports (placed, online,
   offline) are what its pages applied.
 - The minute cron schedules one `collection.expireSite` per site with a
-  stale read, which decides the same way and has its pages applied by
-  `drainSettlements`, one page at a time, a quarter second apart. A site
-  with pages left and no stale read gets a drain from the cron.
+  stale read, which decides the same way; an action, `drainSettlements`,
+  applies its pages. Expiry waits while a cycle runs or pages wait, since
+  they may still rewrite what it reads, and a cycle due that minute starts
+  at the next, once the expiry's pages are applied. A site with pages left
+  and no cycle running gets a drain from the cron.
 - A write the deployment refuses for its write rate (a self-hosted backend
-  takes 4 MiB a second) is tried again by the action after a pause, up to
-  six times (`paced`); a refused mutation changed nothing. A refused drain
-  is taken up by the next minute's cron.
+  takes 4 MiB a second) is tried again after a pause, up to six times
+  (`paced`); a refused mutation changed nothing. Pages still refused wait
+  for the next minute's drain.
 - Placing next to a socket reads only within the search's reach of it, as
   a map operation does (ADR 0047). `releaseLibreNMS` and both unknown MAC
   lists read the site's MACs as one range.
