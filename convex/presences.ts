@@ -62,14 +62,17 @@ export const updateOnlineUser = readerMutation({
 
     if (!current) {
       await checkFloor(ctx, floorId);
-      // The page now belongs to whoever signed in on it.
-      for (const page of pages) await deletePagePresence(ctx, page);
+      // Another user's page under this clientId goes when its own lease ends:
+      // a caller removes only its own pages, as in `remove`.
       const presenceId = await ctx.db.insert("pagePresences", {
         clientId,
         userId: ctx.user.id,
         displayName: ctx.user.name,
         floorId,
-        activeAt: now,
+        // A plain heartbeat that comes back after its lease ran out, from a
+        // throttled background tab, must not pass for the page the user is
+        // looking at.
+        activeAt: active ? now : 0,
         updatedAt: now,
       });
       await ctx.db.insert("presenceLeases", { presenceId, expiresAt });
