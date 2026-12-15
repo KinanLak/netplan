@@ -26,8 +26,10 @@ import {
   pushedValues,
   pushRun,
   runningCycle,
+  portWrite,
   runningPush,
   settleItem,
+  sightingWrite,
   switchRead,
   unmappedRole,
 } from "./siteValidators";
@@ -218,15 +220,17 @@ export default defineSchema({
     .index("by_site_switch_port", ["siteId", "switchId", "portId"])
     .index("by_site_socket", ["siteId", "socketId"]),
 
-  // A collection cycle's work left to settle, one page per row (ADR 0049):
-  // the cycle's sightings are recorded, and what they change for each device
-  // waits here until a transaction of its own applies it.
+  // A collection cycle's writes left to apply, one page per row (ADR 0049):
+  // the cycle decides in one transaction, and pages of what it decided wait
+  // here until a transaction of their own applies them.
   cycleSettlements: defineTable({
     siteId: v.string(),
     /** The LibreNMS the sightings were read from. */
     baseUrl: v.string(),
     /** When they were seen. */
     at: v.number(),
+    sightings: v.array(sightingWrite),
+    ports: v.array(portWrite),
     items: v.array(settleItem),
   }).index("by_site", ["siteId"]),
 

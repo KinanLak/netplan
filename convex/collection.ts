@@ -13,6 +13,7 @@ import { cycleOf, isRunning, LEASE_MS } from "./lib/cycles";
 import {
   collectFromLibreNMS,
   expireStaleReads,
+  hasPendingSettlements,
   staleReadsOf,
 } from "./librenmsCycle";
 import { importFromNetBox } from "./netboxImport";
@@ -153,6 +154,14 @@ export const startDue = internalMutation({
         await ctx.scheduler.runAfter(0, internal.collection.expireSite, {
           siteId: site.objectId,
         });
+      } else if (await hasPendingSettlements(ctx, site.objectId)) {
+        // Pages a drain or an action left, refused for the write rate or
+        // stopped midway, are applied again (ADR 0049).
+        await ctx.scheduler.runAfter(
+          0,
+          internal.librenmsCycle.drainSettlements,
+          { siteId: site.objectId },
+        );
       }
       if (collectionPaused() || !site.automaticRefresh) continue;
       if (site.archivedAt !== undefined) continue;

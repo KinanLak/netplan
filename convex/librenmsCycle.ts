@@ -42,7 +42,12 @@ import { pause, SOURCE_RETRY } from "./lib/httpRetry";
 import { PROBE_RETRY, sourceGet } from "./lib/integrationProbe";
 import type { Source } from "./lib/integrationProbe";
 import { cableRowAt, portRowsOf, traceRows } from "./lib/ports";
-import type { switchResult, settleItem } from "./siteValidators";
+import type {
+  portWrite,
+  settleItem,
+  sightingWrite,
+  switchResult,
+} from "./siteValidators";
 import { fdbTable, portNameOffer } from "./siteValidators";
 import { DEFAULT_DEVICE_SIZES } from "../src/devices/deviceSizes";
 import { CANVAS_DEVICE_NEAREST_POSITION_MAX_RADIUS } from "../src/lib/constants";
@@ -282,6 +287,22 @@ const setStatus = async (
   });
 };
 
+/**
+ * The writes that set what a switch's read observed on each of its ports
+ * (ADR 0025), only where it changed.
+ */
+const portWritesOf = async (
+  ctx: QueryCtx,
+  switchId: string,
+  factsOf: (port: Doc<"ports">) => { status?: "up" | "down"; seen?: true },
+): Promise<Array<PortWrite>> =>
+  (await portRowsOf(ctx, switchId)).flatMap((port) => {
+    const { status, seen } = factsOf(port);
+    return port.status === status && port.seen === seen
+      ? []
+      : [{ portId: port._id, status: status ?? null, seen: seen ?? null }];
+  });
+
 /** What LibreNMS says of a switch it read; none when it said nothing. */
 const switchObservation = (status: "up" | "down" | undefined): Observation =>
   status ? { status } : undefined;
@@ -335,6 +356,7 @@ export const expireStaleReads = async (
   );
   await ctx.db.patch(cycle._id, { switchReads: next });
   const fresh = freshSwitches(next, now, staleAfter);
+  const ports: Array<PortWrite> = [];
 
   for (const read of reads) {
     if (!stale.has(read.switchId)) continue;
@@ -356,13 +378,14 @@ export const expireStaleReads = async (
           : undefined,
       );
     }
-    await setPortFacts(ctx, read.switchId, () => ({}));
+    ports.push(...(await portWritesOf(ctx, read.switchId, () => ({}))));
   }
   const rows = await sightingRowsOf(ctx, site.objectId);
   const rowOf = new Map(rows.map((row) => [row.mac, row]));
   const carrierOf = await macCarriersOf(ctx, site.objectId);
   const present = await presentDevicesOf(ctx, site.objectId);
   const settled = new Set<string>();
+  const items: Array<SettleItem> = [];
   for (const row of rows) {
     if (!stale.has(row.switchId)) continue;
     // The device carrying the MAC now, which no cycle may have recorded yet,
@@ -374,12 +397,36 @@ export const expireStaleReads = async (
     for (const owner of owners) {
       if (!owner || settled.has(owner.objectId)) continue;
       settled.add(owner.objectId);
-      await setStatus(
-        ctx,
-        owner,
-        statusFrom(owner.macs, (mac) => rowOf.get(mac), fresh),
+      const observation = statusFrom(
+        owner.macs,
+        (mac) => rowOf.get(mac),
+        fresh,
       );
+      if (carries(owner.metadata, observation)) continue;
+      items.push({
+        deviceId: owner.objectId,
+        status: { observation: observation ?? null },
+      });
     }
+  }
+  // As many statuses and ports as the site has: applied in pages, by a
+  // drain of its own.
+  const integration = await ctx.db
+    .query("integrations")
+    .withIndex("by_site_kind", (q) =>
+      q.eq("siteId", site.objectId).eq("kind", "librenms"),
+    )
+    .unique();
+  if (!integration) return;
+  const pages = await storePages(ctx, site.objectId, integration.baseUrl, now, {
+    sightings: [],
+    ports,
+    items,
+  });
+  if (pages.length > 0) {
+    await ctx.scheduler.runAfter(0, internal.librenmsCycle.drainSettlements, {
+      siteId: site.objectId,
+    });
   }
 };
 
@@ -574,6 +621,8 @@ export const offerPortNames = internalMutation({
 });
 
 type SettleItem = Infer<typeof settleItem>;
+type SightingWrite = Infer<typeof sightingWrite>;
+type PortWrite = Infer<typeof portWrite>;
 type Presence = NonNullable<NonNullable<SettleItem["status"]>["presence"]>;
 
 /**
@@ -625,10 +674,7 @@ export const recordSightings = internalMutation({
     v.object({
       seen: v.number(),
       unknown: v.number(),
-      /**
-       * The pages of work left to settle, this cycle's and any an earlier
-       * one did not reach, oldest first, for `settleSightings`.
-       */
+      /** The pages of what the cycle decided, for `settleSightings`. */
       pending: v.array(v.id("cycleSettlements")),
       /** The snapshot slot the cycle took, for the action to write. */
       snapshot: v.optional(v.id("historySlots")),
@@ -732,6 +778,7 @@ export const recordSightings = internalMutation({
     );
     const ignored = await ignoredMacsOf(ctx, siteId);
     let unknown = 0;
+    const writes: Array<SightingWrite> = [];
     for (const [mac, missed] of misses) {
       const ownerId = carrierOf.get(mac);
       const owner = ownerId === undefined ? undefined : present.get(ownerId);
@@ -743,7 +790,7 @@ export const recordSightings = internalMutation({
         dropped.add(row.ownerId);
       }
       if (ownerId === undefined && missed >= MISSES_OFFLINE) {
-        if (row) await ctx.db.delete(row._id);
+        if (row) writes.push({ kind: "delete", rowId: row._id });
         continue;
       }
       // A row says what was seen; when the device's place follows another
@@ -758,31 +805,37 @@ export const recordSightings = internalMutation({
       } else if (placeSocket !== undefined && seen?.socketId !== placeSocket) {
         decided = { socketId: placeSocket };
       }
-      const fields = {
-        misses: missed,
-        ownerId,
-        ...(seen && {
-          switchId: seen.switchId,
-          portId: seen.portId,
-          socketId: seen.socketId,
-          decided,
-          seenAt: now,
-        }),
-      };
       if (!row && seen) {
-        await ctx.db.insert("macSightings", {
-          siteId,
+        writes.push({
+          kind: "insert",
           mac,
-          ...fields,
           switchId: seen.switchId,
           portId: seen.portId,
+          ...(seen.socketId !== undefined && { socketId: seen.socketId }),
+          ...(decided && { decided }),
           seenAt: now,
+          misses: missed,
+          ...(ownerId !== undefined && { ownerId }),
         });
       } else if (
         row &&
         (seen || row.misses !== missed || row.ownerId !== ownerId)
       ) {
-        await ctx.db.patch(row._id, fields);
+        writes.push({
+          kind: "patch",
+          rowId: row._id,
+          misses: missed,
+          ownerId: ownerId ?? null,
+          ...(seen && {
+            seen: {
+              switchId: seen.switchId,
+              portId: seen.portId,
+              socketId: seen.socketId ?? null,
+              decided: decided ?? null,
+              seenAt: now,
+            },
+          }),
+        });
       }
     }
     for (const deviceId of dropped) {
@@ -800,17 +853,18 @@ export const recordSightings = internalMutation({
       if (seen) seenPorts.add(portId);
     }
     const linkOf = new Map(links.map(({ portId, link }) => [portId, link]));
+    const portWrites: Array<PortWrite> = [];
     for (const switchId of readIds) {
-      await setPortFacts(ctx, switchId, (port) => ({
-        status: linkOf.get(port.objectId),
-        ...(seenPorts.has(port.objectId) && { seen: true }),
-      }));
+      portWrites.push(
+        ...(await portWritesOf(ctx, switchId, (port) => ({
+          status: linkOf.get(port.objectId),
+          ...(seenPorts.has(port.objectId) && { seen: true }),
+        }))),
+      );
     }
 
-    // What each device's sightings change for it waits in
-    // `cycleSettlements`, settled a page at a time by `settleSightings`, so
-    // that a first cycle placing and locating thousands of devices fits the
-    // limits, and a page the action never reached is settled by the next.
+    // What each device's sightings change for it, like every write above,
+    // waits in `cycleSettlements`, applied a page at a time (`applyPage`).
     const work = new Map<string, SettleItem>();
     const itemOf = (deviceId: string) => {
       const item = work.get(deviceId) ?? { deviceId };
@@ -875,22 +929,11 @@ export const recordSightings = internalMutation({
         ...(event && { presence: event }),
       };
     }
-    const pending = (
-      await ctx.db
-        .query("cycleSettlements")
-        .withIndex("by_site", (q) => q.eq("siteId", siteId))
-        .collect()
-    ).map((page) => page._id);
-    for (const items of settlePages([...work.values()])) {
-      pending.push(
-        await ctx.db.insert("cycleSettlements", {
-          siteId,
-          baseUrl,
-          at: now,
-          items,
-        }),
-      );
-    }
+    const pending = await storePages(ctx, siteId, baseUrl, now, {
+      sightings: writes,
+      ports: portWrites,
+      items: [...work.values()],
+    });
     const snapshot =
       sightings.length > 0 ? await claimSlot(ctx, site, now) : null;
     return {
@@ -903,62 +946,144 @@ export const recordSightings = internalMutation({
 });
 
 /**
- * Settles a page of what recorded sightings changed for their devices:
- * places each next to the socket it was seen at, records where it was seen,
- * and sets its status. `null` once the cycle lost the site. The page goes
- * once settled; one recorded from a LibreNMS the site no longer reads goes
- * unsettled. A decision a person or a source overtook since the sightings
- * were recorded is left: a device placed or moved since stays where it is,
- * and a device changed since keeps its status until the next cycle.
+ * Applies a page of what a cycle or an expiry decided (ADR 0049): sighting
+ * rows, port facts, then each device's place, history and status. The page
+ * goes once applied; one decided from a LibreNMS the site no longer reads
+ * goes unapplied. A decision a person or a source overtook since is left: a
+ * device placed or moved since stays where it is, a device changed since
+ * keeps its status until the next cycle, and a row or port gone since is
+ * not brought back.
  */
-export const settleSightings = internalMutation({
-  args: {
-    siteId: v.string(),
-    cycleId: v.string(),
-    baseUrl: v.string(),
-    pageId: v.id("cycleSettlements"),
-  },
-  returns: v.union(
-    v.null(),
-    v.object({ placed: v.number(), online: v.number(), offline: v.number() }),
-  ),
-  handler: async (ctx, { siteId, cycleId, baseUrl, pageId }) => {
-    if (!(await heldCycle(ctx, siteId, cycleId, baseUrl))) return null;
-    const settled = { placed: 0, online: 0, offline: 0 };
-    const page = await ctx.db.get(pageId);
-    if (!page) return settled;
-    await ctx.db.delete(page._id);
-    if (page.baseUrl !== baseUrl) return settled;
-    const { at } = page;
-    const placeOf = placeNamer(ctx);
-    for (const { deviceId, moveTo, located, status } of page.items) {
-      let device = await deviceOf(ctx, deviceId);
-      if (!device) continue;
-      const unchanged = device.updatedAt <= at;
-      if (
-        moveTo &&
-        (device.placement?.floorId ?? null) === moveTo.from &&
-        ((await positionOf(ctx, deviceId))?.updatedAt ?? 0) <= at &&
-        (await placeNextTo(ctx, device, moveTo.socketId))
-      ) {
-        settled.placed += 1;
-        device = (await deviceOf(ctx, deviceId)) ?? device;
-      }
-      if (located) {
-        await recordLocated(ctx, device, await placeOf(located.sighting), at, {
-          unlessLast: located.unlessLast,
-        });
-      }
-      if (!status || !unchanged) continue;
-      const next = status.observation ?? undefined;
-      if (carries(device.metadata, next)) continue;
-      await setStatus(ctx, device, next);
-      const { presence } = status;
-      if (!presence) continue;
-      settled[presence.kind === "online" ? "online" : "offline"] += 1;
-      await recordPresence(ctx, device, presence.kind, at, presence.lastSeenAt);
+const applyPage = async (ctx: MutationCtx, page: Doc<"cycleSettlements">) => {
+  const settled = { placed: 0, online: 0, offline: 0 };
+  await ctx.db.delete(page._id);
+  const integration = await ctx.db
+    .query("integrations")
+    .withIndex("by_site_kind", (q) =>
+      q.eq("siteId", page.siteId).eq("kind", "librenms"),
+    )
+    .unique();
+  if (integration?.baseUrl !== page.baseUrl) return settled;
+  const { at } = page;
+
+  for (const write of page.sightings) {
+    if (write.kind === "insert") {
+      const { kind: _, ...row } = write;
+      await ctx.db.insert("macSightings", { siteId: page.siteId, ...row });
+      continue;
     }
-    return settled;
+    if (!(await ctx.db.get(write.rowId))) continue;
+    if (write.kind === "delete") {
+      await ctx.db.delete(write.rowId);
+      continue;
+    }
+    const { seen } = write;
+    await ctx.db.patch(write.rowId, {
+      misses: write.misses,
+      ownerId: write.ownerId ?? undefined,
+      ...(seen && {
+        switchId: seen.switchId,
+        portId: seen.portId,
+        socketId: seen.socketId ?? undefined,
+        decided: seen.decided ?? undefined,
+        seenAt: seen.seenAt,
+      }),
+    });
+  }
+  for (const { portId, status, seen } of page.ports) {
+    if (!(await ctx.db.get(portId))) continue;
+    await ctx.db.patch(portId, {
+      status: status ?? undefined,
+      seen: seen ?? undefined,
+    });
+  }
+
+  const placeOf = placeNamer(ctx);
+  for (const { deviceId, moveTo, located, status } of page.items) {
+    let device = await deviceOf(ctx, deviceId);
+    if (!device) continue;
+    const unchanged = device.updatedAt <= at;
+    if (
+      moveTo &&
+      (device.placement?.floorId ?? null) === moveTo.from &&
+      ((await positionOf(ctx, deviceId))?.updatedAt ?? 0) <= at &&
+      (await placeNextTo(ctx, device, moveTo.socketId))
+    ) {
+      settled.placed += 1;
+      device = (await deviceOf(ctx, deviceId)) ?? device;
+    }
+    if (located) {
+      await recordLocated(ctx, device, await placeOf(located.sighting), at, {
+        unlessLast: located.unlessLast,
+      });
+    }
+    if (!status || !unchanged) continue;
+    const next = status.observation ?? undefined;
+    if (carries(device.metadata, next)) continue;
+    await setStatus(ctx, device, next);
+    const { presence } = status;
+    if (!presence) continue;
+    settled[presence.kind === "online" ? "online" : "offline"] += 1;
+    await recordPresence(ctx, device, presence.kind, at, presence.lastSeenAt);
+  }
+  return settled;
+};
+
+const pagesOfSite = (ctx: QueryCtx, siteId: string) =>
+  ctx.db
+    .query("cycleSettlements")
+    .withIndex("by_site", (q) => q.eq("siteId", siteId));
+
+/** Applies one page a cycle's action holds the id of; counts what it did. */
+export const settleSightings = internalMutation({
+  args: { pageId: v.id("cycleSettlements") },
+  returns: v.object({
+    placed: v.number(),
+    online: v.number(),
+    offline: v.number(),
+  }),
+  handler: async (ctx, { pageId }) => {
+    const page = await ctx.db.get(pageId);
+    return page
+      ? await applyPage(ctx, page)
+      : { placed: 0, online: 0, offline: 0 };
+  },
+});
+
+/** Whether a site has pages left to apply. */
+export const hasPendingSettlements = async (ctx: QueryCtx, siteId: string) =>
+  (await pagesOfSite(ctx, siteId).first()) !== null;
+
+/** The pages a site has left, oldest first. */
+export const pendingSettlements = internalQuery({
+  args: { siteId: v.string() },
+  returns: v.array(v.id("cycleSettlements")),
+  handler: async (ctx, { siteId }) =>
+    (await pagesOfSite(ctx, siteId).collect()).map((page) => page._id),
+});
+
+const DRAIN_PAUSE_MS = 250;
+
+/**
+ * Applies a site's oldest page, and comes back while pages remain: how the
+ * pages of an expiry, which no action follows, are applied.
+ */
+export const drainSettlements = internalMutation({
+  args: { siteId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { siteId }) => {
+    const pages = await pagesOfSite(ctx, siteId).take(2);
+    const page = pages.at(0);
+    if (page) await applyPage(ctx, page);
+    // A beat between pages leaves room under the deployment's write rate.
+    if (pages.length > 1) {
+      await ctx.scheduler.runAfter(
+        DRAIN_PAUSE_MS,
+        internal.librenmsCycle.drainSettlements,
+        { siteId },
+      );
+    }
+    return null;
   },
 });
 
@@ -987,26 +1112,69 @@ export const paced = async <T>(
 };
 const WRITE_ATTEMPTS = 6;
 
-/** A page's weight: a placement reads around its socket and plans a move. */
-const SETTLE_BUDGET = 400;
-const weightOf = (item: SettleItem) => (item.moveTo === undefined ? 1 : 20);
+/**
+ * What a page may hold, in reads: a transaction takes 4,096, and a write to
+ * an existing document reads it first. A placement reads around its socket
+ * and plans a move through the map's operations.
+ */
+const PAGE_READS = 2_000;
+const READS_PER_PLACEMENT = 100;
 
-/** The cycle's work, in pages `settleSightings` takes one at a time. */
-const settlePages = (work: ReadonlyArray<SettleItem>) => {
-  const pages: Array<Array<SettleItem>> = [];
-  let page: Array<SettleItem> = [];
-  let weight = 0;
-  for (const item of work) {
-    if (page.length > 0 && weight + weightOf(item) > SETTLE_BUDGET) {
-      pages.push(page);
-      page = [];
-      weight = 0;
-    }
-    page.push(item);
-    weight += weightOf(item);
+const itemReads = (item: SettleItem) =>
+  (item.moveTo ? READS_PER_PLACEMENT : 2) +
+  (item.located ? 6 : 0) +
+  (item.status ? 3 : 0);
+
+type PageContent = {
+  sightings: Array<SightingWrite>;
+  ports: Array<PortWrite>;
+  items: Array<SettleItem>;
+};
+
+/**
+ * Stores what a cycle or an expiry decided as pages of at most `PAGE_READS`
+ * reads each, and returns their ids in the order to apply them.
+ */
+const storePages = async (
+  ctx: MutationCtx,
+  siteId: string,
+  baseUrl: string,
+  at: number,
+  content: PageContent,
+) => {
+  const pages: Array<PageContent> = [];
+  let page: PageContent = { sightings: [], ports: [], items: [] };
+  let reads = 0;
+  const close = () => {
+    if (reads === 0) return;
+    pages.push(page);
+    page = { sightings: [], ports: [], items: [] };
+    reads = 0;
+  };
+  for (const write of content.sightings) {
+    if (reads + 2 > PAGE_READS) close();
+    page.sightings.push(write);
+    reads += 2;
   }
-  if (page.length > 0) pages.push(page);
-  return pages;
+  for (const write of content.ports) {
+    if (reads + 2 > PAGE_READS) close();
+    page.ports.push(write);
+    reads += 2;
+  }
+  for (const item of content.items) {
+    const cost = itemReads(item);
+    if (reads + cost > PAGE_READS) close();
+    page.items.push(item);
+    reads += cost;
+  }
+  close();
+  const ids = [];
+  for (const one of pages) {
+    ids.push(
+      await ctx.db.insert("cycleSettlements", { siteId, baseUrl, at, ...one }),
+    );
+  }
+  return ids;
 };
 
 /**
@@ -1293,6 +1461,16 @@ export const collectFromLibreNMS = async (
       offers,
     }),
   );
+  // A page an earlier cycle decided and did not apply goes first: this
+  // cycle decides from the rows it writes.
+  for (const pageId of await ctx.runQuery(
+    internal.librenmsCycle.pendingSettlements,
+    { siteId },
+  )) {
+    await paced(() =>
+      ctx.runMutation(internal.librenmsCycle.settleSightings, { pageId }),
+    );
+  }
   const sightings = edgeSightings(fdb, matched, ports);
   const recorded = await paced(() =>
     ctx.runMutation(internal.librenmsCycle.recordSightings, {
@@ -1325,14 +1503,8 @@ export const collectFromLibreNMS = async (
   const counts = { ...seen, placed: 0, online: 0, offline: 0 };
   for (const pageId of pending) {
     const settled = await paced(() =>
-      ctx.runMutation(internal.librenmsCycle.settleSightings, {
-        siteId,
-        cycleId,
-        baseUrl: connection.baseUrl,
-        pageId,
-      }),
+      ctx.runMutation(internal.librenmsCycle.settleSightings, { pageId }),
     );
-    if (!settled) return { ok: true, message: "" };
     counts.placed += settled.placed;
     counts.online += settled.online;
     counts.offline += settled.offline;

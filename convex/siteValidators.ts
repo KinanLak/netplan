@@ -196,6 +196,51 @@ export const importedDevice = v.object({
 });
 
 /**
+ * A write to a `macSightings` row a cycle decided, applied with its page
+ * (ADR 0049). `null` removes a field.
+ */
+export const sightingWrite = v.union(
+  v.object({
+    kind: v.literal("insert"),
+    mac: v.string(),
+    switchId: v.string(),
+    portId: v.string(),
+    socketId: v.optional(v.string()),
+    decided: v.optional(v.object({ socketId: v.optional(v.string()) })),
+    seenAt: v.number(),
+    misses: v.number(),
+    ownerId: v.optional(v.string()),
+  }),
+  v.object({
+    kind: v.literal("patch"),
+    rowId: v.id("macSightings"),
+    misses: v.number(),
+    ownerId: v.union(v.null(), v.string()),
+    /** Set when the cycle saw the MAC: where, and when. */
+    seen: v.optional(
+      v.object({
+        switchId: v.string(),
+        portId: v.string(),
+        socketId: v.union(v.null(), v.string()),
+        decided: v.union(
+          v.null(),
+          v.object({ socketId: v.optional(v.string()) }),
+        ),
+        seenAt: v.number(),
+      }),
+    ),
+  }),
+  v.object({ kind: v.literal("delete"), rowId: v.id("macSightings") }),
+);
+
+/** What a switch read sets on one of its ports; `null` clears it. */
+export const portWrite = v.object({
+  portId: v.id("ports"),
+  status: v.union(v.null(), v.literal("up"), v.literal("down")),
+  seen: v.union(v.null(), v.literal(true)),
+});
+
+/**
  * What a collection cycle's sightings change for one device, decided when
  * they are recorded and settled later, a page at a time (ADR 0049).
  */
