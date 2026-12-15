@@ -6,16 +6,14 @@ import {
   Search01Icon,
   SquareLock02Icon,
 } from "@hugeicons/core-free-icons";
-import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "convex/react";
 import { useKeptPaginatedQuery } from "@/hooks/use-kept-paginated-query";
 import type { FunctionReturnType } from "convex/server";
 import { useEffect, useState } from "react";
-import { ModeToggle } from "@/components/mode-toggle";
 import { ListPageSkeleton, ListSkeleton } from "@/components/loading-skeletons";
 import { Pending } from "@/components/pending";
-import { AppNavLinks, UserMenu } from "@/components/app-nav";
-import { NetplanLogo } from "@/components/netplan-logo";
+import { PageLayout, PageHeader } from "@/components/app-nav";
 import { Segmented } from "@/components/segmented";
 import { Time } from "@/components/time";
 import { CopyValue } from "@/components/copy-value";
@@ -41,7 +39,6 @@ import {
   timeZoneHint,
 } from "@/lib/time";
 import { cn } from "@/lib/utils";
-import { SiteSwitcher } from "@/sites/SiteSwitcher";
 import {
   captureRunning,
   SNAPSHOT_TIMES,
@@ -107,43 +104,22 @@ function HistoryPage() {
   const { site } = useCurrentSite();
   const canEdit = useCanEdit();
   return (
-    <div className="flex h-svh flex-col bg-background text-foreground">
-      <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b bg-sidebar px-4 py-2">
-        <Link
-          to="/"
-          search={site ? { site: site.id } : {}}
-          aria-label="Retour au plan"
-        >
-          <NetplanLogo size={30} />
-        </Link>
-        <AppNavLinks site={site?.id} />
-        <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">
-          <div className="w-40 sm:w-56">
-            <SiteSwitcher />
-          </div>
-          <ModeToggle />
-          <UserMenu />
-        </div>
-      </header>
-      <main className="min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-6xl p-4 md:p-8">
-          {/* Reached only by its address: the navigation hides it. */}
-          {!canEdit ? (
-            <IconNote icon={SquareLock02Icon}>
-              Réservé aux éditeurs et aux administrateurs
-            </IconNote>
-          ) : site === undefined ? (
-            <Pending>
-              <ListSkeleton />
-            </Pending>
-          ) : site === null ? (
-            <NoSite />
-          ) : (
-            <SiteHistory key={site.id} site={site} />
-          )}
-        </div>
-      </main>
-    </div>
+    <PageLayout>
+      {/* Reached only by its address: the navigation hides it. */}
+      {!canEdit ? (
+        <IconNote icon={SquareLock02Icon}>
+          Réservé aux éditeurs et aux administrateurs
+        </IconNote>
+      ) : site === undefined ? (
+        <Pending>
+          <ListSkeleton />
+        </Pending>
+      ) : site === null ? (
+        <NoSite />
+      ) : (
+        <SiteHistory key={site.id} site={site} />
+      )}
+    </PageLayout>
   );
 }
 
@@ -162,7 +138,7 @@ function SiteHistory({ site }: { site: SiteSummary }) {
   const view: View = search.view ?? "events";
   return (
     <div className="space-y-6">
-      <h1 className="text-xl font-semibold">Historique</h1>
+      <PageHeader title="Historique" />
       <UnderlineTabs
         label="Vue"
         idPrefix="history"
@@ -274,9 +250,9 @@ function SiteEvents({ site }: { site: SiteSummary }) {
   const today = dayOf(now);
 
   return (
-    <section className="space-y-4">
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="relative min-w-60 flex-1">
+    <section className="@container space-y-4">
+      <div className="grid grid-cols-2 items-center gap-2 @min-[40rem]:grid-cols-[minmax(12rem,1fr)_auto_auto] @min-[62rem]:grid-cols-[minmax(12rem,1fr)_auto_auto_auto]">
+        <div className="relative col-span-2 min-w-0 @min-[40rem]:col-span-1">
           <HugeiconsIcon
             icon={Search01Icon}
             size={16}
@@ -292,7 +268,7 @@ function SiteEvents({ site }: { site: SiteSummary }) {
             className="pl-8"
           />
         </div>
-        <label className="flex flex-col gap-1 text-sm">
+        <label className="flex min-w-0 items-center gap-2 text-sm">
           <span className="text-muted-foreground">Du</span>
           <Input
             type="date"
@@ -302,10 +278,10 @@ function SiteEvents({ site }: { site: SiteSummary }) {
             onChange={(event) =>
               void setSearch({ from: event.target.value || undefined })
             }
-            className="w-40"
+            className="px-1 text-sm @min-[40rem]:w-36 @min-[40rem]:px-2"
           />
         </label>
-        <label className="flex flex-col gap-1 text-sm">
+        <label className="flex min-w-0 items-center gap-2 text-sm">
           <span className="text-muted-foreground">Au</span>
           <Input
             type="date"
@@ -315,18 +291,25 @@ function SiteEvents({ site }: { site: SiteSummary }) {
             onChange={(event) =>
               void setSearch({ to: event.target.value || undefined })
             }
-            className="w-40"
+            className="px-1 text-sm @min-[40rem]:w-36 @min-[40rem]:px-2"
           />
         </label>
-        <Segmented
-          label="Type d'événement"
-          value={kind}
-          onChange={(next) =>
-            void setSearch({ kind: next === "all" ? undefined : next })
-          }
-          options={KIND_FILTERS}
-        />
+        <div className="col-span-full @min-[62rem]:col-span-1">
+          <Segmented
+            label="Type d'événement"
+            value={kind}
+            onChange={(next) =>
+              void setSearch({ kind: next === "all" ? undefined : next })
+            }
+            options={KIND_FILTERS}
+          />
+        </div>
       </div>
+      {filtered && results.length > 0 ? (
+        <Button variant="ghost" size="sm" onClick={reset}>
+          Réinitialiser les filtres
+        </Button>
+      ) : null}
       {results.length === 0 ? (
         status === "Exhausted" ? (
           filtered ? (
@@ -346,70 +329,56 @@ function SiteEvents({ site }: { site: SiteSummary }) {
               <h2 className="mb-2 text-sm font-medium">
                 {formatDay(day.at, now)}
               </h2>
-              <div className="overflow-x-auto rounded-lg border">
-                <table className="w-full text-sm">
-                  <tbody className="divide-y">
-                    {day.rows.map(({ event, cameOnline }) => {
-                      const location = placeOf.get(event.deviceId);
-                      return (
-                        <tr
-                          key={`${event.deviceId}-${event.at}-${event.kind}`}
-                          className="group align-top hover:bg-muted"
+              <ol className="divide-y rounded-lg border bg-card text-sm">
+                {day.rows.map(({ event, cameOnline }) => {
+                  const location = placeOf.get(event.deviceId);
+                  return (
+                    <li
+                      key={`${event.deviceId}-${event.at}-${event.kind}`}
+                      className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-4 gap-y-1 px-4 py-3 hover:bg-muted @2xl:grid-cols-[4rem_minmax(12rem,1fr)_2fr]"
+                    >
+                      <span className="pt-0.5 text-muted-foreground tabular-nums">
+                        <Time at={event.at} format="time" />
+                      </span>
+                      <span className="flex min-w-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOpened({
+                              id: event.deviceId,
+                              name: event.deviceName,
+                            })
+                          }
+                          className="truncate rounded-sm text-left font-medium underline-offset-2 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring"
+                          title={`Historique de « ${event.deviceName} »`}
                         >
-                          <td className="w-20 px-4 py-2.5 whitespace-nowrap text-muted-foreground tabular-nums">
-                            <Time at={event.at} format="time" />
-                          </td>
-                          <td className="w-64 px-4 py-2.5">
-                            <span className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setOpened({
-                                    id: event.deviceId,
-                                    name: event.deviceName,
-                                  })
-                                }
-                                className="truncate rounded-sm text-left font-medium underline-offset-2 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring"
-                                title={`Historique de « ${event.deviceName} »`}
-                              >
-                                {event.deviceName}
-                              </button>
-                              {location ? (
-                                <Button
-                                  variant="ghost"
-                                  size="icon-xs"
-                                  aria-label={`Voir « ${event.deviceName} » sur le plan`}
-                                  title="Voir sur le plan"
-                                  className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-                                  onClick={() =>
-                                    showOnMap(
-                                      goTo,
-                                      site.id,
-                                      event.deviceId,
-                                      location,
-                                    )
-                                  }
-                                >
-                                  <HugeiconsIcon
-                                    icon={Location01Icon}
-                                    strokeWidth={1.5}
-                                  />
-                                </Button>
-                              ) : null}
-                            </span>
-                          </td>
-                          <td className="px-4 py-2.5">
-                            <EventSummary
-                              event={event}
-                              cameOnline={cameOnline}
+                          {event.deviceName}
+                        </button>
+                        {location ? (
+                          <Button
+                            variant="ghost"
+                            size="icon-xs"
+                            aria-label={`Voir « ${event.deviceName} » sur le plan`}
+                            title="Voir sur le plan"
+                            className="text-muted-foreground hover:text-foreground"
+                            onClick={() =>
+                              showOnMap(goTo, site.id, event.deviceId, location)
+                            }
+                          >
+                            <HugeiconsIcon
+                              icon={Location01Icon}
+                              strokeWidth={1.5}
                             />
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                          </Button>
+                        ) : null}
+                      </span>
+                      <div className="col-span-full min-w-0 @2xl:col-span-1">
+                        <EventSummary event={event} cameOnline={cameOnline} />
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
             </section>
           ))}
         </div>
@@ -654,7 +623,7 @@ function SlotEntries({ site, slot }: { site: SiteSummary; slot: Slot }) {
         )
       ) : (
         <div
-          className="overflow-x-auto rounded-lg border"
+          className="overflow-x-auto rounded-lg border bg-card"
           aria-busy={status === "LoadingFirstPage"}
         >
           <table className="w-full text-sm">

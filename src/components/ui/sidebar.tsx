@@ -104,17 +104,28 @@ function SidebarProvider({
     [setOpenProp, open],
   );
 
+  // The list pages replace the trigger when folding. Move keyboard focus
+  // after the new trigger exists and the other one has become inert.
+  const moveFocus = React.useRef(false);
+  React.useLayoutEffect(() => {
+    if (!moveFocus.current) return;
+    moveFocus.current = false;
+    document
+      .querySelector<HTMLElement>('[data-sidebar="trigger"]:not([inert] *)')
+      ?.focus();
+  }, [open]);
+
   // Helper to toggle the sidebar.
   const toggleSidebar = React.useCallback(() => {
     if (isMobile) {
       setOpenMobile((open) => !open);
       return;
     }
-    // Folding turns the sidebar inert: a focus inside it goes to the button
-    // that brings it back, not to the page.
-    if (open && document.activeElement?.closest('[data-slot="sidebar"]')) {
-      document.querySelector<HTMLElement>('[data-sidebar="trigger"]')?.focus();
-    }
+    moveFocus.current = Boolean(
+      document.activeElement?.closest(
+        open ? '[data-slot="sidebar"]' : '[data-sidebar="trigger"]',
+      ),
+    );
     setOpen((open) => !open);
   }, [isMobile, open, setOpen, setOpenMobile]);
 
@@ -207,7 +218,7 @@ function Sidebar({
         >
           <SheetHeader className="sr-only">
             <SheetTitle>Panneau latéral</SheetTitle>
-            <SheetDescription>Sites, bâtiments et étages.</SheetDescription>
+            <SheetDescription>Navigation de NetPlan.</SheetDescription>
           </SheetHeader>
           <div className="flex h-full w-full flex-col">{children}</div>
         </SheetContent>

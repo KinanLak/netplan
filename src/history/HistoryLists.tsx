@@ -23,7 +23,7 @@ type Place = SnapshotEntry["place"];
 export function PlaceLabel({ place }: { place: Place }) {
   return (
     <span className="flex min-w-0 flex-col">
-      <span className="truncate">
+      <span className="wrap-anywhere">
         {place.socketName === undefined ? (
           "Sans prise"
         ) : (
@@ -38,7 +38,7 @@ export function PlaceLabel({ place }: { place: Place }) {
           <span className="ms-2 text-muted-foreground">{place.floorName}</span>
         ) : null}
       </span>
-      <span className="truncate font-mono text-xs text-muted-foreground">
+      <span className="font-mono text-xs wrap-anywhere text-muted-foreground">
         {place.switchName}
         <span className="ms-2">{place.portName}</span>
       </span>
@@ -68,7 +68,11 @@ export function EventSummary({
         strokeWidth={1.5}
         className={cn(
           "mt-0.5 shrink-0",
-          event.kind === "offline" ? "text-down" : "text-muted-foreground",
+          event.kind === "offline"
+            ? "text-down"
+            : cameOnline || event.kind === "online"
+              ? "text-up"
+              : "text-muted-foreground",
         )}
       />
       {event.kind === "located" && event.place ? (

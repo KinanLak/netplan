@@ -48,7 +48,7 @@ export function SiteRefreshShortcut({ siteId }: { siteId: string }) {
  * check mark on the button rather than a toast: the freshness line already
  * says the data is new.
  */
-export function SiteRefreshButton({
+function SiteRefreshButton({
   siteId,
   withShortcut = false,
 }: {
@@ -100,12 +100,11 @@ export function SiteRefreshButton({
 /**
  * How fresh the site's data is and when it is next collected, with each
  * source's own age on hover. The same block on the map, in the inventory and
- * in the site's admin page; the map puts "Actualiser" on the site's line.
+ * in the site's admin page.
  */
 export function CollectionFreshness({
   siteId,
   withShortcut = false,
-  withRefresh = true,
   linkToSettings = true,
   className,
 }: {
@@ -114,8 +113,6 @@ export function CollectionFreshness({
   linkToSettings?: boolean;
   /** The page listens to Shift+R, so the button shows its hint. */
   withShortcut?: boolean;
-  /** Whether "Actualiser" sits at the end of the block. */
-  withRefresh?: boolean;
   className?: string;
 }) {
   const { freshness } = useSiteRefresh(siteId);
@@ -197,6 +194,7 @@ export function CollectionFreshness({
               {admin ? (
                 <Link
                   to="/admin/health"
+                  search={{ site: siteId }}
                   className="text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                 >
                   Voir la santé de la collecte
@@ -238,9 +236,7 @@ export function CollectionFreshness({
           </Link>
         ) : null}
       </div>
-      {withRefresh ? (
-        <SiteRefreshButton siteId={siteId} withShortcut={withShortcut} />
-      ) : null}
+      <SiteRefreshButton siteId={siteId} withShortcut={withShortcut} />
     </div>
   );
 }

@@ -1,12 +1,19 @@
+import { PageHeader } from "@/components/app-nav";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   Alert02Icon,
-  LockIcon,
+  Search01Icon,
   MailSend01Icon,
   MoreHorizontalIcon,
   UserAdd01Icon,
 } from "@hugeicons/core-free-icons";
-import { createFileRoute } from "@tanstack/react-router";
+import { UnderlineTabs } from "@/components/underline-tabs";
+import {
+  Link,
+  createFileRoute,
+  useLocation,
+  useNavigate,
+} from "@tanstack/react-router";
 import { useAction, useQuery } from "convex/react";
 import { useOnlineMutation } from "@/hooks/use-online-mutation";
 import type { FunctionReturnType } from "convex/server";
@@ -114,6 +121,10 @@ function UsersPage() {
   const online = new Set(
     activePresences(presences ?? [], null).map(({ userId }) => userId),
   );
+  const hash = useLocation({ select: (location) => location.hash });
+  const navigate = useNavigate({ from: Route.fullPath });
+  const view =
+    hash === "keycloak" || hash === "messagerie" ? "settings" : "accounts";
   const [inviting, setInviting] = useState(false);
   const [filter, setFilter] = useState<UserFilter>(NO_FILTER);
   const shown = users?.filter((user) => matchesFilter(user, filter));
@@ -124,107 +135,156 @@ function UsersPage() {
 
   return (
     <div className="space-y-6">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold">
-            Utilisateurs
-            {users ? (
-              <span className="ms-2 font-normal text-muted-foreground tabular-nums">
-                {filtered && shown
-                  ? `${shown.length} sur ${users.length}`
-                  : users.length}
-              </span>
-            ) : null}
-          </h1>
-        </div>
+      <PageHeader title="Utilisateurs">
         <Button onClick={() => setInviting(true)}>
           <HugeiconsIcon icon={UserAdd01Icon} strokeWidth={2} />
           Inviter un utilisateur
         </Button>
-      </header>
+      </PageHeader>
+      <UnderlineTabs
+        idPrefix="users"
+        label="Vue"
+        value={view}
+        onChange={(next) =>
+          void navigate({
+            search: true,
+            hash:
+              next === "settings"
+                ? keycloak?.issuer
+                  ? "keycloak"
+                  : "messagerie"
+                : "",
+            hashScrollIntoView: false,
+            replace: true,
+          })
+        }
+        tabs={[
+          { value: "accounts", label: "Comptes", count: users?.length },
+          {
+            value: "settings",
+            label: keycloak?.issuer ? "Keycloak et messagerie" : "Messagerie",
+          },
+        ]}
+      />
+      <div
+        id="users-panel"
+        role="tabpanel"
+        aria-labelledby={`users-tab-${view}`}
+      >
+        <div hidden={view !== "accounts"} className="space-y-4">
+          <EmptyRoleMappingNotice />
 
-      <EmptyRoleMappingNotice />
-
-      {users === undefined || shown === undefined ? (
-        <Pending />
-      ) : (
-        <div className="space-y-3">
-          <div className="flex flex-wrap gap-2">
-            <Input
-              aria-label="Rechercher un utilisateur"
-              placeholder="Nom, adresse e-mail ou identifiant"
-              className="w-full sm:w-72"
-              value={filter.search}
-              onChange={(event) =>
-                setFilter({ ...filter, search: event.target.value })
-              }
-            />
-            <Select
-              items={roleFilterItems}
-              value={filter.role}
-              onValueChange={(role) => {
-                if (role) setFilter({ ...filter, role });
-              }}
-            >
-              <SelectTrigger aria-label="Rôle" className="w-40">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {roleFilterItems.map(({ value, label }) => (
-                  <SelectItem key={value} value={value}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select
-              items={statusFilterItems}
-              value={filter.status}
-              onValueChange={(status) => {
-                if (status) setFilter({ ...filter, status });
-              }}
-            >
-              <SelectTrigger aria-label="Statut" className="w-52">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {statusFilterItems.map(({ value, label }) => (
-                  <SelectItem key={value} value={value}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          {shown.length === 0 ? (
-            <div className="flex justify-center rounded-lg border border-dashed p-6">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setFilter(NO_FILTER)}
-              >
-                Réinitialiser les filtres
-              </Button>
-            </div>
+          {users === undefined || shown === undefined ? (
+            <Pending />
           ) : (
-            <ul className="divide-y rounded-lg border">
-              {shown.map((user) => (
-                <UserItem
-                  key={user.id}
-                  user={user}
-                  isMe={user.id === me?.id}
-                  online={online.has(user.id)}
-                  now={now}
-                  keycloakEnabled={Boolean(keycloak?.issuer)}
-                />
-              ))}
-            </ul>
+            <div className="space-y-3">
+              <div className="@container">
+                <div className="grid grid-cols-2 gap-2 @2xl:grid-cols-[1fr_10rem_13rem]">
+                  <div className="relative col-span-full @2xl:col-span-1">
+                    <HugeiconsIcon
+                      icon={Search01Icon}
+                      size={16}
+                      strokeWidth={1.5}
+                      className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground"
+                    />
+                    <Input
+                      type="search"
+                      aria-label="Rechercher un utilisateur"
+                      placeholder="Nom, adresse e-mail ou identifiant"
+                      className="pl-8"
+                      value={filter.search}
+                      onChange={(event) =>
+                        setFilter({ ...filter, search: event.target.value })
+                      }
+                    />
+                  </div>
+                  <Select
+                    items={roleFilterItems}
+                    value={filter.role}
+                    onValueChange={(role) => {
+                      if (role) setFilter({ ...filter, role });
+                    }}
+                  >
+                    <SelectTrigger aria-label="Rôle" className="w-full min-w-0">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {roleFilterItems.map(({ value, label }) => (
+                        <SelectItem key={value} value={value}>
+                          {label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Select
+                    items={statusFilterItems}
+                    value={filter.status}
+                    onValueChange={(status) => {
+                      if (status) setFilter({ ...filter, status });
+                    }}
+                  >
+                    <SelectTrigger
+                      aria-label="Statut"
+                      className="w-full min-w-0"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {statusFilterItems.map(({ value, label }) => (
+                        <SelectItem key={value} value={value}>
+                          {label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              {filtered && shown.length > 0 ? (
+                <div className="flex items-center gap-3 text-sm text-muted-foreground">
+                  <span aria-live="polite">
+                    {shown.length} sur {users.length}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setFilter(NO_FILTER)}
+                  >
+                    Réinitialiser les filtres
+                  </Button>
+                </div>
+              ) : null}
+              {shown.length === 0 ? (
+                <div className="flex justify-center rounded-lg border border-dashed p-6">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setFilter(NO_FILTER)}
+                  >
+                    Réinitialiser les filtres
+                  </Button>
+                </div>
+              ) : (
+                <ul className="divide-y rounded-lg border bg-card">
+                  {shown.map((user) => (
+                    <UserItem
+                      key={user.id}
+                      user={user}
+                      isMe={user.id === me?.id}
+                      online={online.has(user.id)}
+                      now={now}
+                      keycloakEnabled={Boolean(keycloak?.issuer)}
+                    />
+                  ))}
+                </ul>
+              )}
+            </div>
           )}
         </div>
-      )}
-
-      <KeycloakSettings />
-      <TestMail />
+        <div hidden={view !== "settings"} className="space-y-6">
+          {keycloak?.issuer ? <KeycloakSettings /> : null}
+          <TestMail titled={Boolean(keycloak?.issuer)} />
+        </div>
+      </div>
       <InviteDialog open={inviting} onOpenChange={setInviting} />
     </div>
   );
@@ -451,7 +511,7 @@ function UserItem({
   ].filter((action) => action !== null);
 
   return (
-    <li className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+    <li className="flex flex-col gap-3 px-4 py-3 hover:bg-muted lg:flex-row lg:items-center lg:justify-between">
       <div className="min-w-0 space-y-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-medium">{user.name}</span>
@@ -621,54 +681,46 @@ function EmptyRoleMappingNotice() {
       <IconNote icon={Alert02Icon} tone="warning">
         Tous les comptes Keycloak sont Lecteurs
       </IconNote>
-      <a
-        href="#keycloak"
+      <Link
+        to="/admin/users"
+        search={true}
+        hash="keycloak"
         className="text-sm underline underline-offset-2 hover:text-foreground"
       >
         Choisir les rôles Keycloak
-      </a>
+      </Link>
     </div>
   );
 }
 
 function KeycloakSettings() {
   const settings = useQuery(api.authSettings.keycloak);
+  if (!settings?.issuer) return null;
   return (
-    <section id="keycloak" className="space-y-2 border-t pt-6">
+    <section id="keycloak" className="space-y-3">
       <h2 className="font-medium">Keycloak</h2>
-      {settings === undefined ? null : settings.issuer === null ? (
-        // Only the server's environment turns it on: there is no control.
-        <IconNote icon={LockIcon}>
-          Définissez <code>KEYCLOAK_ISSUER</code>,{" "}
-          <code>KEYCLOAK_CLIENT_ID</code> et <code>KEYCLOAK_CLIENT_SECRET</code>{" "}
-          sur le serveur
-        </IconNote>
-      ) : (
-        <>
-          <dl className="grid max-w-2xl grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-1 text-sm">
-            <dt className="text-muted-foreground">Émetteur</dt>
+      <dl className="grid max-w-2xl grid-cols-1 gap-x-6 gap-y-1 text-sm sm:grid-cols-[auto_minmax(0,1fr)]">
+        <dt className="text-muted-foreground">Émetteur</dt>
+        <dd className="min-w-0">
+          <CopyValue value={settings.issuer} label="l'émetteur" />
+        </dd>
+        {settings.clientId ? (
+          <>
+            <dt className="text-muted-foreground">Client</dt>
             <dd className="min-w-0">
-              <CopyValue value={settings.issuer} label="l'émetteur" />
+              <CopyValue value={settings.clientId} label="le client" />
             </dd>
-            {settings.clientId ? (
-              <>
-                <dt className="text-muted-foreground">Client</dt>
-                <dd className="min-w-0">
-                  <CopyValue value={settings.clientId} label="le client" />
-                </dd>
-              </>
-            ) : null}
-            <dt className="text-muted-foreground">Adresse de redirection</dt>
-            <dd className="min-w-0">
-              <CopyValue
-                value={settings.redirectUri}
-                label="l'adresse de redirection"
-              />
-            </dd>
-          </dl>
-          <RoleMappingForm settings={settings} />
-        </>
-      )}
+          </>
+        ) : null}
+        <dt className="text-muted-foreground">Adresse de redirection</dt>
+        <dd className="min-w-0">
+          <CopyValue
+            value={settings.redirectUri}
+            label="l'adresse de redirection"
+          />
+        </dd>
+      </dl>
+      <RoleMappingForm settings={settings} />
     </section>
   );
 }
@@ -751,7 +803,8 @@ function RoleMappingForm({
   );
 }
 
-function TestMail() {
+/** Titled when it shares its tab with Keycloak's settings. */
+function TestMail({ titled }: { titled: boolean }) {
   const send = useAction(api.users.sendTestMail);
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState<{ error: boolean; text: string }>();
@@ -770,8 +823,11 @@ function TestMail() {
   };
 
   return (
-    <section className="space-y-2 border-t pt-6">
-      <h2 className="font-medium">Messagerie</h2>
+    <section
+      id="messagerie"
+      className="space-y-2 not-first:border-t not-first:pt-6"
+    >
+      {titled ? <h2 className="font-medium">Messagerie</h2> : null}
       <Button
         variant="outline"
         disabled={pending}
@@ -893,13 +949,13 @@ function InviteDialog({
         close(next);
       }}
     >
-      <DialogContent>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         {/* The form checks itself, so its errors read in French. */}
         <form noValidate onSubmit={(event) => void submit(event)}>
           <DialogHeader>
             <DialogTitle>Inviter un utilisateur</DialogTitle>
           </DialogHeader>
-          <FieldGroup className="py-4">
+          <FieldGroup className="gap-4 py-4 [&>[data-slot=field]]:gap-1.5">
             {field("name", "Nom", name, setName, { autoFocus: true })}
             {field("email", "Adresse e-mail", email, setEmail, {
               type: "email",

@@ -11,12 +11,12 @@ export type InventoryRow = FunctionReturnType<
 
 /** The columns a reader may hide; the name always shows. */
 export const OPTIONAL_COLUMNS = [
-  { id: "type", label: "Type", width: "9rem" },
+  { id: "type", label: "Type", width: "9.5rem" },
   { id: "status", label: "État", width: "8rem" },
-  { id: "macs", label: "Adresses MAC", width: "10rem" },
-  { id: "ip", label: "Adresse IP", width: "8rem" },
-  { id: "location", label: "Emplacement", width: "15rem" },
-  { id: "seen", label: "Vu le", width: "11rem" },
+  { id: "macs", label: "Adresses MAC", width: "11rem" },
+  { id: "ip", label: "Adresse IP", width: "10rem" },
+  { id: "location", label: "Emplacement", width: "13rem" },
+  { id: "seen", label: "Vu le", width: "9rem" },
 ] as const;
 
 export type ColumnId = (typeof OPTIONAL_COLUMNS)[number]["id"];

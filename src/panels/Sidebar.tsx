@@ -4,8 +4,6 @@ import {
   Add01Icon,
   Building05Icon,
   DashedLine01Icon,
-  PackageIcon,
-  WorkHistoryIcon,
   RedoIcon,
   SolidLine01Icon,
   UndoIcon,
@@ -24,7 +22,6 @@ import { getShortcutDisplay } from "@/lib/shortcuts";
 import { asBuildingId } from "@/lib/objectIds";
 import { useTemporalStore, useUndoRedo } from "@/hooks/use-undo-redo";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
-import { NetplanLogo } from "@/components/netplan-logo";
 import { UserAvatarStack } from "@/components/user-avatar";
 import {
   Tooltip,
@@ -35,13 +32,10 @@ import type { ActivePresence } from "@/lib/presence";
 import { usePresence } from "@/hooks/use-presence";
 import { othersOn } from "@/lib/presence";
 import {
-  Sidebar,
-  SidebarContent,
-  SidebarFooter,
+  useSidebar,
   SidebarGroup,
   SidebarGroupContent,
   SidebarGroupLabel,
-  SidebarHeader,
   SidebarMenu,
   SidebarMenuAction,
   SidebarMenuButton,
@@ -50,18 +44,11 @@ import {
   SidebarMenuSubButton,
   SidebarMenuSubItem,
 } from "@/components/ui/sidebar";
-import { ModeToggle } from "@/components/mode-toggle";
 import { StructureMenu } from "@/buildings/StructureMenu";
 import { useStructureDialog } from "@/buildings/useStructureDialog";
-import { SidebarAccount } from "@/panels/SidebarAccount";
-import {
-  CollectionFreshness,
-  SiteRefreshButton,
-} from "@/sites/CollectionFreshness";
-import { SiteSwitcher } from "@/sites/SiteSwitcher";
+import { AppSidebar } from "@/components/app-nav";
 import { DeviceSearch } from "@/search/DeviceSearch";
 import { useCurrentSite } from "@/sites/useCurrentSite";
-import { useCanEdit } from "@/hooks/use-current-user";
 import { api } from "../../convex/_generated/api";
 
 /**
@@ -192,9 +179,9 @@ function UnplacedDevicesLink({ siteId }: { siteId: string }) {
   );
 }
 
-export default function AppSidebar() {
+export default function MapSidebar() {
   const { site } = useCurrentSite();
-  const hasEditorRole = useCanEdit();
+  const { setOpenMobile } = useSidebar();
   const buildings =
     useQuery(api.buildings.listForSite, site ? { siteId: site.id } : "skip") ??
     [];
@@ -220,64 +207,15 @@ export default function AppSidebar() {
   const openStructureDialog = useStructureDialog((state) => state.open);
 
   return (
-    <Sidebar collapsible="offcanvas" className="border-r">
-      <SidebarHeader className="h-14 flex-row items-center justify-between border-b py-0 pr-3 pl-0.5">
-        <h1 className="rounded-sm bg-transparent pb-0.5 leading-none">
-          <Link to="/" aria-label="Retour à l'accueil">
-            <NetplanLogo size={30} />
-          </Link>
-        </h1>
-        <ModeToggle />
-      </SidebarHeader>
-
-      <SidebarContent className="gap-0">
+    <AppSidebar tools={<SidebarUndoRedo />}>
+      <div className="space-y-2 border-t pt-4">
         {site ? (
-          <SidebarGroup className="gap-1.5">
-            <div className="flex min-w-0 items-center gap-1">
-              <div className="min-w-0 flex-1">
-                <SiteSwitcher />
-              </div>
-              <SiteRefreshButton siteId={site.id} withShortcut />
-            </div>
+          <>
             <DeviceSearch />
-            <CollectionFreshness
-              siteId={site.id}
-              withRefresh={false}
-              className="px-2"
-            />
             <UnplacedDevicesLink siteId={site.id} />
-            <SidebarMenu className="mt-1">
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  render={<Link to="/inventory" search={{ site: site.id }} />}
-                >
-                  <HugeiconsIcon
-                    icon={PackageIcon}
-                    size={16}
-                    strokeWidth={1.5}
-                  />
-                  Inventaire
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              {/* History is read by role, archived site or not (ADR 0033). */}
-              {hasEditorRole ? (
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    render={<Link to="/history" search={{ site: site.id }} />}
-                  >
-                    <HugeiconsIcon
-                      icon={WorkHistoryIcon}
-                      size={16}
-                      strokeWidth={1.5}
-                    />
-                    Historique
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ) : null}
-            </SidebarMenu>
-          </SidebarGroup>
+          </>
         ) : null}
-        <SidebarGroup>
+        <SidebarGroup className="p-0">
           <div className="flex items-center justify-between px-2">
             <SidebarGroupLabel className="px-0">Bâtiments</SidebarGroupLabel>
             <div className="flex items-center gap-1">
@@ -364,6 +302,7 @@ export default function AppSidebar() {
                                 render={
                                   <Link
                                     to="/"
+                                    onClick={() => setOpenMobile(false)}
                                     search={{
                                       site: site?.id,
                                       floor: floor.id,
@@ -378,7 +317,7 @@ export default function AppSidebar() {
                                   isEditMode &&
                                     "pr-8 pointer-fine:pr-2 pointer-fine:group-focus-within/menu-sub-item:pr-8 pointer-fine:group-hover/menu-sub-item:pr-8",
                                   isActive &&
-                                    "bg-primary font-semibold text-primary-foreground hover:bg-primary hover:text-primary-foreground",
+                                    "bg-sidebar-accent font-semibold text-sidebar-accent-foreground",
                                 )}
                               >
                                 <span className="flex min-w-0 items-center gap-2">
@@ -416,7 +355,7 @@ export default function AppSidebar() {
                                         REVEALED_ON_HOVER,
                                         "group-hover/menu-sub-item:opacity-100",
                                         isActive
-                                          ? "text-primary-foreground hover:bg-primary"
+                                          ? "text-sidebar-accent-foreground hover:bg-muted"
                                           : "text-sidebar-foreground hover:bg-sidebar-accent",
                                       )}
                                     />
@@ -434,13 +373,7 @@ export default function AppSidebar() {
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
-      </SidebarContent>
-
-      <SidebarUndoRedo />
-
-      <SidebarFooter className="border-t px-4 py-3">
-        <SidebarAccount />
-      </SidebarFooter>
-    </Sidebar>
+      </div>
+    </AppSidebar>
   );
 }

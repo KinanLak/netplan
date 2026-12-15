@@ -26,7 +26,7 @@ export function Segmented<T extends string>({
     <div
       role="group"
       aria-label={label}
-      className="flex w-fit gap-1 rounded-lg bg-muted p-1"
+      className="flex w-fit max-w-full flex-wrap gap-1 rounded-lg bg-muted p-1"
     >
       {options.map((option) => {
         const pressed = option.value === value;
@@ -37,7 +37,7 @@ export function Segmented<T extends string>({
             aria-pressed={pressed}
             onClick={() => onChange(option.value)}
             className={cn(
-              "flex h-7 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring",
+              "flex h-7 items-center gap-1.5 rounded-md px-2 text-sm font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring",
               pressed
                 ? "bg-background text-foreground shadow-sm"
                 : "text-muted-foreground hover:text-foreground",

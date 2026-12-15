@@ -37,33 +37,17 @@ export function MapSkeleton() {
 }
 
 /**
- * A list page's frame (inventory, history) before its code runs: the server
+ * A list page's frame (inventory, history, admin) before its code runs: the server
  * renders it, so a slow link shows the page's shape instead of white.
  */
 export function ListPageSkeleton() {
   return (
-    <div className="flex h-svh flex-col bg-background">
-      <div className="flex h-12 shrink-0 items-center gap-3 border-b bg-sidebar px-4">
+    <div className="flex h-svh flex-col bg-background md:flex-row">
+      <div className="flex h-12 shrink-0 items-center gap-3 border-b bg-sidebar p-4 md:h-full md:w-64 md:flex-col md:items-start md:border-r md:border-b-0">
         <Skeleton className="h-7 w-24" />
         <Skeleton className="h-5 w-40" />
       </div>
-      <div className="mx-auto w-full max-w-6xl p-4 md:p-8">
-        <ListSkeleton />
-      </div>
-    </div>
-  );
-}
-
-/** The administration's frame before its code runs: its menu and a list. */
-export function AdminSkeleton() {
-  return (
-    <div className="flex h-svh flex-col bg-background md:flex-row">
-      <div className="flex shrink-0 gap-2 border-b bg-sidebar p-2 md:w-56 md:flex-col md:border-r md:border-b-0 md:p-3">
-        <Skeleton className="h-8 w-24" />
-        <Skeleton className="hidden h-6 w-full md:block" />
-        <Skeleton className="hidden h-6 w-full md:block" />
-      </div>
-      <div className="mx-auto w-full max-w-4xl p-4 md:p-8">
+      <div className="mx-auto w-full max-w-7xl p-4 md:p-8">
         <ListSkeleton />
       </div>
     </div>

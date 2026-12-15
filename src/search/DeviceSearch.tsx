@@ -5,6 +5,7 @@ import { create } from "zustand";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Search01Icon } from "@hugeicons/core-free-icons";
 import { matchesDeviceSearch, rankDeviceMatches } from "@/devices/search";
+import { useSidebar } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
 import { useSiteDeviceLocator } from "@/search/useSiteDeviceLocator";
 import type { SiteDevice } from "@/search/useSiteDeviceLocator";
@@ -43,6 +44,7 @@ export function DeviceSearch() {
   const listId = useId();
 
   const navigate = useNavigate();
+  const { setOpenMobile } = useSidebar();
   const focusPending = useDeviceSearchFocus((state) => state.pending);
   useEffect(() => {
     if (!focusPending) return;
@@ -67,13 +69,14 @@ export function DeviceSearch() {
 
   const pick = (device: SiteDevice) => {
     close();
+    setOpenMobile(false);
     inputRef.current?.blur();
     if (device.location) {
       locate(device, { select: true });
     } else {
       void navigate({
         to: "/inventory",
-        search: site ? { site: site.id } : {},
+        search: { site: site?.id, q: device.name, placement: "unplaced" },
       });
     }
   };
@@ -169,7 +172,11 @@ export function DeviceSearch() {
               ) : (
                 <Link
                   to="/inventory"
-                  search={site ? { site: site.id } : {}}
+                  search={{
+                    site: site?.id,
+                    q: device.name,
+                    placement: "unplaced",
+                  }}
                   tabIndex={-1}
                   className={cn(
                     "flex w-full items-baseline gap-2 rounded-md px-2 py-1 text-sm",

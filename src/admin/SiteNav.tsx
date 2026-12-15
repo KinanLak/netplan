@@ -1,4 +1,14 @@
-import { useUnsavedPart } from "@/admin/unsaved";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { ArrowDown01Icon } from "@hugeicons/core-free-icons";
+import { buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from "@/components/ui/dropdown-menu";
+import { useUnsavedPage, useUnsavedPart } from "@/admin/unsaved";
 
 /** The parts of a site's page, in order, each an anchor of the page. */
 export const SITE_PARTS = [
@@ -25,33 +35,67 @@ export function SiteNav({
 }: {
   parts: ReadonlyArray<(typeof SITE_PARTS)[number]>;
 }) {
+  const unsaved = useUnsavedPage();
   return (
     <nav
       aria-label="Sections du site"
-      className="sticky top-0 z-10 -mx-4 flex gap-1 overflow-x-auto border-b bg-background px-4 py-2 md:-mx-8 md:px-8"
+      className="sticky top-0 z-10 border-b bg-background py-2"
     >
-      {parts.map((part) => (
-        <NavItem key={part.id} id={part.id} label={part.label} />
-      ))}
+      <div className="@min-[52rem]/site:hidden">
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            className={cn(
+              buttonVariants({ variant: "outline" }),
+              "w-full justify-between",
+            )}
+          >
+            <span className="flex items-center gap-1.5">
+              Sections du site
+              <UnsavedDot unsaved={unsaved} />
+            </span>
+            <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.5} />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent>
+            {parts.map((part) => (
+              <DropdownMenuItem key={part.id} onClick={() => goTo(part.id)}>
+                <SectionLabel {...part} />
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      <div className="hidden gap-1 @min-[52rem]/site:flex">
+        {parts.map((part) => (
+          <button
+            type="button"
+            key={part.id}
+            onClick={() => goTo(part.id)}
+            className="flex items-center gap-1.5 rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          >
+            <SectionLabel {...part} />
+          </button>
+        ))}
+      </div>
     </nav>
   );
 }
 
-function NavItem({ id, label }: { id: SitePart; label: string }) {
+function SectionLabel({ id, label }: { id: SitePart; label: string }) {
   const unsaved = useUnsavedPart(id);
   return (
-    <button
-      type="button"
-      onClick={() => goTo(id)}
-      className="flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
-    >
+    <>
       {label}
-      {unsaved ? (
-        <>
-          <span aria-hidden className="size-1.5 rounded-full bg-primary" />
-          <span className="sr-only">(modifications non enregistrées)</span>
-        </>
-      ) : null}
-    </button>
+      <UnsavedDot unsaved={unsaved} />
+    </>
+  );
+}
+
+function UnsavedDot({ unsaved }: { unsaved: boolean }) {
+  if (!unsaved) return null;
+  return (
+    <>
+      <span aria-hidden className="size-1.5 rounded-full bg-primary" />
+      <span className="sr-only">(modifications non enregistrées)</span>
+    </>
   );
 }

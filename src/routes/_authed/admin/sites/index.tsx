@@ -1,3 +1,4 @@
+import { PageHeader } from "@/components/app-nav";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Add01Icon, ArrowRight01Icon } from "@hugeicons/core-free-icons";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -68,7 +69,7 @@ function SiteRow({ site, now }: { site: SiteListing; now: number }) {
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
           <span className="flex items-center gap-2">
-            <span className="font-medium">{site.name}</span>
+            <span className="font-medium wrap-anywhere">{site.name}</span>
             {site.archived ? <Badge variant="secondary">Archivé</Badge> : null}
           </span>
           {status ? (
@@ -125,23 +126,26 @@ function SitesPage() {
   const [creating, setCreating] = useState(create === true);
   // Opened once: the address stops asking, so a reload does not reopen it.
   useEffect(() => {
-    if (create) void navigate({ search: {}, replace: true });
+    if (create)
+      void navigate({
+        search: (current) => ({ site: current.site }),
+        replace: true,
+      });
   }, [create, navigate]);
 
   return (
     <div className="space-y-6">
-      <header className="flex items-center justify-between gap-4">
-        <h1 className="text-xl font-semibold">Sites</h1>
+      <PageHeader title="Sites">
         <Button onClick={() => setCreating(true)}>
           <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />
           Créer un site
         </Button>
-      </header>
+      </PageHeader>
 
       {sites === undefined ? (
         <Pending />
       ) : sites.length === 0 ? null : (
-        <ul className="divide-y rounded-lg border">
+        <ul className="divide-y rounded-lg border bg-card">
           {/* Archived sites last: they are kept, not used. */}
           {sites
             .toSorted((a, b) => Number(a.archived) - Number(b.archived))

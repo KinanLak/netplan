@@ -98,6 +98,11 @@ export function useUnsavedSection(
   }, [report, key, dirty]);
 }
 
+/** Whether any section of the page has unsaved changes. */
+export function useUnsavedPage(): boolean {
+  return useContext(UnsavedContext).dirty.size > 0;
+}
+
 /** Whether a section in the part of the page `part` has unsaved changes. */
 export function useUnsavedPart(part: string): boolean {
   const { dirty } = useContext(UnsavedContext);
