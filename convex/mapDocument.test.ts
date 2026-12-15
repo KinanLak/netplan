@@ -208,3 +208,88 @@ describe("getFloorSeenSockets", () => {
     expect(await seenSockets()).toEqual([]);
   });
 });
+
+describe("a floor's ports and cables", () => {
+  const cablingOf = async (t: TestClient, floorId: string) => {
+    const [ports, cables] = await Promise.all([
+      t.query(api.mapDocument.getFloorPorts, { floorId }),
+      t.query(api.mapDocument.getFloorCables, { floorId }),
+    ]);
+    return {
+      ports: [...new Set(ports.map((port) => port.deviceId))].sort(),
+      cables: cables.map((cable) => cable.id).sort(),
+    };
+  };
+
+  it("follow a device off its floor and onto another", async () => {
+    const { t, ground, upstairs } = await twoFloors();
+    expect(await cablingOf(t, ground)).toEqual({
+      ports: [
+        "device:old-socket",
+        "device:panel",
+        "device:pc",
+        "device:socket",
+      ],
+      cables: ["cable:panel-socket", "cable:sw-panel"],
+    });
+    expect(await cablingOf(t, upstairs)).toEqual({
+      ports: ["device:sw"],
+      cables: ["cable:sw-panel"],
+    });
+
+    counter += 1;
+    await t.mutation(api.mapOperations.apply, {
+      operation: {
+        kind: "device.unplace",
+        meta: {
+          opId: `op:path-ends:${counter}`,
+          clientId: "client:path-ends",
+          clientSeq: counter,
+          createdAt: counter,
+        },
+        deviceId: "device:panel",
+      },
+    });
+    // The socket keeps its cable to the panel, now on no floor.
+    expect(await cablingOf(t, ground)).toEqual({
+      ports: ["device:old-socket", "device:pc", "device:socket"],
+      cables: ["cable:panel-socket"],
+    });
+    expect(await cablingOf(t, upstairs)).toEqual({
+      ports: ["device:sw"],
+      cables: ["cable:sw-panel"],
+    });
+
+    counter += 1;
+    await t.mutation(api.mapOperations.apply, {
+      operation: {
+        kind: "device.place",
+        meta: {
+          opId: `op:path-ends:${counter}`,
+          clientId: "client:path-ends",
+          clientSeq: counter,
+          createdAt: counter,
+        },
+        device: {
+          id: "device:panel",
+          floorId: upstairs,
+          type: "patch-panel",
+          name: "panel",
+          position: { x: 0, y: 200 },
+          size: { width: 40, height: 40 },
+          macs: [],
+          metadata: {},
+        },
+      },
+    });
+    expect(await cablingOf(t, ground)).toEqual({
+      ports: ["device:old-socket", "device:pc", "device:socket"],
+      cables: ["cable:panel-socket"],
+    });
+    // Both ends of the switch's cable are upstairs now: listed once.
+    expect(await cablingOf(t, upstairs)).toEqual({
+      ports: ["device:panel", "device:sw"],
+      cables: ["cable:panel-socket", "cable:sw-panel"],
+    });
+  });
+});

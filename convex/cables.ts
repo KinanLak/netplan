@@ -3,6 +3,7 @@ import { editorMutation, readerQuery } from "./lib/functions";
 import {
   cableRow,
   cableRowAt,
+  withCableFloors,
   portRowOf,
   portRowsOf,
   toCable,
@@ -293,7 +294,10 @@ export const connect = editorMutation({
     if (taken) throw new ConvexError("Cet identifiant de câble est déjà pris.");
     await ctx.db.insert(
       "cables",
-      cableRow(portA.siteId, { id, a, b }, Date.now(), ctx.user.id),
+      await withCableFloors(
+        ctx,
+        cableRow(portA.siteId, { id, a, b }, Date.now(), ctx.user.id),
+      ),
     );
     return null;
   },

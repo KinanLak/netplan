@@ -1,5 +1,10 @@
 import type { MutationCtx } from "../_generated/server";
-import { cableRow, portRow } from "../lib/ports";
+import {
+  cableRow,
+  floorOfDevice,
+  portRow,
+  withCableFloors,
+} from "../lib/ports";
 import { defaultPorts } from "../../src/devices/ports";
 import type { DeviceId } from "../../src/types/map";
 
@@ -15,19 +20,28 @@ export const insertCabledPcs = async (
 ) => {
   const [a] = defaultPorts(aId as DeviceId, "pc");
   const [b] = defaultPorts(bId as DeviceId, "pc");
-  await ctx.db.insert("ports", portRow(siteId, a));
-  await ctx.db.insert("ports", portRow(siteId, b));
+  await ctx.db.insert("ports", {
+    ...portRow(siteId, a),
+    floorId: await floorOfDevice(ctx, aId),
+  });
+  await ctx.db.insert("ports", {
+    ...portRow(siteId, b),
+    floorId: await floorOfDevice(ctx, bId),
+  });
   await ctx.db.insert(
     "cables",
-    cableRow(
-      siteId,
-      {
-        id: `cable:${aId}:${bId}`,
-        a: { deviceId: aId, portId: a.id },
-        b: { deviceId: bId, portId: b.id },
-      },
-      0,
-      "test",
+    await withCableFloors(
+      ctx,
+      cableRow(
+        siteId,
+        {
+          id: `cable:${aId}:${bId}`,
+          a: { deviceId: aId, portId: a.id },
+          b: { deviceId: bId, portId: b.id },
+        },
+        0,
+        "test",
+      ),
     ),
   );
 };

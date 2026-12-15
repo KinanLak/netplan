@@ -243,6 +243,7 @@ export const adoptPortNames = editorMutation({
         name,
         kind: "interface",
         order,
+        floorId: device.placement?.floorId ?? null,
       });
     }
     return offer.names.length;

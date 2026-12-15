@@ -14,6 +14,8 @@ import type { Source } from "./lib/integrationProbe";
 import {
   cableRow,
   cableRowAt,
+  floorOfDevice,
+  withCableFloors,
   deleteDeviceCabling,
   portRowsOf,
 } from "./lib/ports";
@@ -593,6 +595,7 @@ const importPorts = async (
       wantedBy.get(device.externalId) ?? [],
     );
     const rowOf = new Map(rows.map((row) => [row.objectId, row]));
+    const floorId = await floorOfDevice(ctx, deviceId);
     for (const portId of plan.remove) {
       const cable = await cableRowAt(ctx, portId);
       if (cable) await ctx.db.delete(cable._id);
@@ -618,6 +621,7 @@ const importPorts = async (
           siteId,
           deviceId,
           ...fields,
+          floorId,
         });
       } else if (
         row.name !== fields.name ||
@@ -677,15 +681,18 @@ const importCables = async (
       if (other.source) byId.delete(other.source.externalId);
       else replaced += 1;
     }
-    await ctx.db.insert("cables", {
-      ...cableRow(
-        siteId,
-        { id: `cable:${crypto.randomUUID()}`, a, b },
-        now,
-        IMPORTED_BY,
-      ),
-      source: netbox(cable.externalId),
-    });
+    await ctx.db.insert(
+      "cables",
+      await withCableFloors(ctx, {
+        ...cableRow(
+          siteId,
+          { id: `cable:${crypto.randomUUID()}`, a, b },
+          now,
+          IMPORTED_BY,
+        ),
+        source: netbox(cable.externalId),
+      }),
+    );
     kept.add(cable.externalId);
   }
   for (const [externalId, row] of byId) {

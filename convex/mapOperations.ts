@@ -52,6 +52,8 @@ import {
   cableRow,
   cableRowAt,
   cableRowsOf,
+  floorOfDevice,
+  moveCablingToFloor,
   portRow,
   portRowsOf,
   portsForNewDevice,
@@ -89,8 +91,12 @@ type DevicePlacement = Pick<
 /** A placed device, flattened as the map sees it. */
 type DeviceInsert = Omit<DeviceRow, "placement"> & DevicePlacement;
 type WallInsert = Omit<Doc<"walls">, "_id" | "_creationTime">;
-type PortInsert = Omit<Doc<"ports">, "_id" | "_creationTime">;
-type CableInsert = Omit<Doc<"cables">, "_id" | "_creationTime">;
+// The executor gives each row its device's floor (ADR 0048).
+type PortInsert = Omit<Doc<"ports">, "_id" | "_creationTime" | "floorId">;
+type CableInsert = Omit<
+  Doc<"cables">,
+  "_id" | "_creationTime" | "aFloorId" | "bFloorId"
+>;
 type OverlayValue = Omit<Doc<"floorOverlays">, "_id" | "_creationTime">;
 type LabelInsert = Omit<Doc<"mapLabels">, "_id" | "_creationTime">;
 
@@ -1932,6 +1938,7 @@ const patchDevice = async (
     await ctx.db.delete(position._id);
   }
   if (row.placement?.floorId === placement?.floorId) return;
+  await moveCablingToFloor(ctx, row.objectId, placement?.floorId ?? null);
 
   // An absent device leaving or reaching a plan moves its purge clock
   // (ADR 0039), whoever moved it: a person, an undo or the cycle.
@@ -1951,6 +1958,15 @@ const patchDevice = async (
 };
 
 const executePlan = async (ctx: MutationCtx, plan: WritePlan) => {
+  // Each device's floor as the plan leaves it, for the ports and cables it
+  // inserts (ADR 0048).
+  const floors = new Map<string, string | null>();
+  const floorOf = async (deviceId: string) => {
+    if (!floors.has(deviceId)) {
+      floors.set(deviceId, await floorOfDevice(ctx, deviceId));
+    }
+    return floors.get(deviceId) ?? null;
+  };
   for (const write of plan) {
     switch (write.kind) {
       case "insertDevice": {
@@ -1968,6 +1984,13 @@ const executePlan = async (ctx: MutationCtx, plan: WritePlan) => {
           updatedAt: write.value.updatedAt,
           updatedBy: write.value.updatedBy,
         });
+        const floorId = row.placement?.floorId ?? null;
+        // A row of the plan that reached this device before it existed took
+        // no floor.
+        if (floors.has(row.objectId)) {
+          await moveCablingToFloor(ctx, row.objectId, floorId);
+        }
+        floors.set(row.objectId, floorId);
         for (const mac of write.value.macs) {
           await ctx.db.insert("deviceMacs", {
             siteId: write.value.siteId,
@@ -1980,12 +2003,15 @@ const executePlan = async (ctx: MutationCtx, plan: WritePlan) => {
       }
       case "patchDevice":
         await patchDevice(ctx, write.rowId, write.value);
+        // Its floor may have changed.
+        floors.clear();
         break;
       case "deleteDevice": {
         await ctx.db.delete(write.rowId);
         await deleteDeviceMacs(ctx, write.objectId);
         const position = await positionOf(ctx, write.objectId);
         if (position) await ctx.db.delete(position._id);
+        floors.delete(write.objectId);
         break;
       }
       case "insertWall":
@@ -1995,13 +2021,20 @@ const executePlan = async (ctx: MutationCtx, plan: WritePlan) => {
         await ctx.db.delete(write.rowId);
         break;
       case "insertPort":
-        await ctx.db.insert("ports", await observedPort(ctx, write.value));
+        await ctx.db.insert("ports", {
+          ...(await observedPort(ctx, write.value)),
+          floorId: await floorOf(write.value.deviceId),
+        });
         break;
       case "deletePort":
         await ctx.db.delete(write.rowId);
         break;
       case "insertCable":
-        await ctx.db.insert("cables", write.value);
+        await ctx.db.insert("cables", {
+          ...write.value,
+          aFloorId: await floorOf(write.value.aDeviceId),
+          bFloorId: await floorOf(write.value.bDeviceId),
+        });
         break;
       case "deleteCable":
         await ctx.db.delete(write.rowId);
