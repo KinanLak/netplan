@@ -25,6 +25,10 @@ clock, ticking every second.
   lease ends, it comes back at the lease's new end; otherwise it removes
   the page and its lease. `pagehide` still removes a closed page at once;
   a page that crashed or went to sleep goes within 15 seconds.
+- A page whose lease ran out comes back with its next heartbeat, which
+  says whether the page is on screen: on screen, it counts as active now;
+  otherwise, as a throttled background tab, it ranks behind every page its
+  user was active on.
 - The client shows `presences.list` as it is: one entry per user, the page
   they were active on last, and this page's own entry injected locally. It
   keeps no clock for presence.
